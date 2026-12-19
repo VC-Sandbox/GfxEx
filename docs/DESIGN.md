@@ -83,7 +83,10 @@ frame generator, which stands in for the decoder.
 
 ## 7. Risks
 
-1. Gecko's Windows OpenGL compositor is unsupported upstream. It may have bugs of its own on 98.
+1. Gecko's Windows OpenGL compositor is unsupported upstream. **Confirmed 2026-12-19:** UXP's OpenGL compositor
+   crashes on Windows at its first WGL initialisation (worker-only helper called on the compositor thread), with any
+   driver, Mesa 4.5 included. Until UXP fixes it, the browser gate cannot pass. See
+   [UXP-WGL-COMPOSITOR-CRASH.md](UXP-WGL-COMPOSITOR-CRASH.md).
 2. A 2004 Windows 98 ICD under a browser's load (many textures, several contexts, pbuffers) may be unstable.
 3. Colour matrix, blur and advanced blend modes cannot fit ps_1_4. They must fail cleanly.
 4. VRAM is 32-64 MB. A full-window layer at 1400x1050 is about 6 MB.
