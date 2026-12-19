@@ -88,7 +88,88 @@ frame generator, which stands in for the decoder.
 3. Colour matrix, blur and advanced blend modes cannot fit ps_1_4. They must fail cleanly.
 4. VRAM is 32-64 MB. A full-window layer at 1400x1050 is about 6 MB.
 
-## 8. Rules
+## 8. Phase 2: OpenGL 2.0 compatibility for games
+
+After the browser prototype passes, GL-Ex grows from "the shaders one browser generates" to "OpenGL 2.0 as games use
+it". The same translator does the work, but it must now handle arbitrary GLSL 1.10. Each shader gets one of three
+outcomes, decided at link time and logged:
+
+1. **Translated to the hardware** (fast).
+2. **Emulated** (slower, or lower quality, say which).
+3. **Refused** clearly: link fails with an info log naming the reason, so a game that has a fallback path uses it.
+
+### 8.1 Per-shader translate-or-fallback
+
+| Stage | Hardware target | Fallback |
+|---|---|---|
+| GLSL 1.10 vertex shader | ARB_vertex_program in hardware (R200: vs_1_1 class, ~128 instructions, A0 relative addressing, **no branches or loops**). Constant-bound loops are unrolled; uniform-based branches are specialised per value where few | **CPU vertex processing** (an interpreter or a small x87 JIT; no SSE assumed). Transformed vertices go to the card as fixed-function clip-space input. Costs CPU, but always works for any vertex shader |
+| GLSL 1.10 fragment shader | ATI_fragment_shader: 6 textures, 2 phases x 8 ALU, one level of dependent reads, 8 constants in 0..1 (wider ranges with shift modifiers), range +-8 | **Multipass** when it splits into passes that each fit, with 8-bit intermediate targets. Lookup textures stand in for functions the hardware lacks: normalisation cube map, rcp, pow, exp |
+| Fragment shader that fits nowhere | - | **Refused** (link error with reason). No per-pixel software rasteriser: too slow on this class of CPU to be useful |
+
+Fragment features with no R200 equivalent:
+- **Exact or near-exact emulation:** `discard` (texkill), `normalize` (cube map), `pow` with a constant exponent
+  (lookup), `clamp`/`mix`/`step` (cmp/cnd/lrp), `texture2DProj` (projective sample map).
+- **Approximate, logged:** general `pow`/`exp`/`log`, division (lookup + one refinement, 8-10 bits), `dFdx`/`dFdy`
+  (none in hardware; constant 0 or neighbour sampling only in special cases).
+- **Refused:** loops with a non-constant bound, dynamic indexing into arrays, more than 6 distinct textures in
+  one pass that will not split, `gl_FragCoord`-heavy maths needing more than +-8 range.
+
+### 8.2 Missing GL 2.0 features (driver extension list checked with tools/glcaps.c)
+
+| GL 2.0 feature | R200 driver has | GL-Ex plan |
+|---|---|---|
+| Framebuffer objects (EXT_fbo, used by nearly every 2.0 game) | none | pbuffers (WGL_ARB_pbuffer) + copy into the texture; POT render-to-texture direct (WGL_ARB_render_texture). Slower than real FBOs; depth/stencil attachments only as pbuffer depth |
+| NPOT textures | EXT_texture_rectangle only | rectangle textures with coordinate scaling in the translated shader; no mipmaps / REPEAT on NPOT, so pad to POT when a game needs them |
+| Float textures / float render targets (HDR, deferred shading) | none | float textures stored as RGBA8 or 16-bit packed with clamping, logged. **No float render targets**: HDR is clamped to 0..1, deferred G-buffers lose precision; usually not usable |
+| Multiple render targets (draw_buffers) | none | one pass per target (re-runs the shader); 2-4 targets only, slow |
+| Depth textures / shadow compare | none | depth packed into RGBA8 in an extra pass; 8-16 bit shadow maps with visible acne; refuse `sampler2DShadow` when that is not good enough |
+| Two-sided stencil (StencilFuncSeparate) | none | two passes with face culling (stencil shadow volumes: works, slower) |
+| Point sprites | none | expanded to quads on the CPU or in the vertex program |
+| Separate blend equation | blend_func_separate only | exact where equations match; otherwise refuse/approximate |
+| Occlusion queries, VBOs, 3D textures | yes | pass through |
+
+### 8.3 Which games can work on R200-class hardware
+
+Honest classes, before any measurement:
+
+- **Likely to work:**
+  - games that need "OpenGL 2.0" mostly for VBOs, FBOs or NPOT and use short shaders: sprite and 2D engines, tinting,
+    palette or simple colour effects;
+  - simple 3D with per-vertex lighting;
+  - games that check the GL 2.0 version but still have a fixed-function or ARB-program path.
+- **Possible, slower or lower quality:**
+  - per-pixel diffuse/specular lighting with normal maps (fits in 1-2 passes; Doom 3-era technique);
+  - simple bloom or blur in 8-bit;
+  - stencil shadows;
+  - shadow maps at low precision;
+  - vertex-heavy shaders on the CPU path (fine for low polygon counts).
+- **Not workable:**
+  - HDR rendering and tone mapping (no float render targets);
+  - deferred shading (MRT + float);
+  - long fragment shaders (many textures or dozens of ALU ops per pixel: modern post-processing, PBR);
+  - vertex texture fetch (terrain displacement);
+  - dynamic loops in fragment shaders;
+  - anything needing GL 3.x or later.
+- **Also limited by speed:** an R250 has ~4 pixel pipelines at ~250 MHz, and multipass multiplies fill cost. Even
+  correct output can be too slow for shader-heavy games at high resolutions.
+
+### 8.4 How games reach GL-Ex on Windows 98
+
+KernelEx-NG's `OpenGLLayer` hook covers modern (NT-built) programs that load opengl32.dll with LoadLibrary. Most
+games instead import OPENGL32 statically, and many are built as Windows 9x programs. Phase 2 therefore also needs a
+KernelEx-NG addition: opt-in **per game** (not globally, so native 9x programs keep the system OpenGL), covering static
+imports. That is a separate, small KernelEx-NG change, to be designed with the first target game.
+
+### 8.5 Target games
+
+Phase 2 is measured against 2-3 concrete games chosen by the user. Each one gets:
+- a GLCAPS-style log of what it asks for;
+- which of its shaders translate, emulate or refuse;
+- fps and correctness on the Radeon 9000.
+
+Not yet chosen.
+
+## 9. Rules
 
 - Never patch a program or its shipped DLLs. GL-Ex is a separate DLL that a program gets only through an opt-in
   setting (KernelEx-NG's `OpenGLLayer`).

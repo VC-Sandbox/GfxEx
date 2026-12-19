@@ -4,7 +4,8 @@ An OpenGL layer for old graphics cards. It offers the OpenGL 2.0 features modern
 framebuffer objects) on top of drivers that stop at OpenGL 1.3/1.4, by translating them to what the card's driver
 really has.
 
-**Status: design and measurements only. No layer code yet.** The first step is a prototype "gate" (see below).
+**Status: design and measurements only. No layer code yet.** The first step is a prototype "gate" for a browser's
+OpenGL compositor; OpenGL 2.0 games follow as a later phase (see Plan).
 
 ## Why
 
@@ -48,8 +49,18 @@ The user switches a browser's OpenGL compositor on with the browser's own settin
 
    Pass: the compositor starts, pages and video draw correctly, and a 30-minute YouTube session is stable. Then
    profile it. If it fails on the browser side, stop there.
-2. Only after the gate passes: a complete GLSL-subset compiler, robustness, a setup that writes the `OpenGLLayer`
-   value, and other card families.
+2. Only after the gate passes: a complete GLSL-subset compiler, robustness, and a setup that writes the
+   `OpenGLLayer` value.
+3. **OpenGL 2.0 compatibility for games:**
+   - translate GLSL 1.10 shader by shader: vertex shaders to ARB_vertex_program or the CPU; fragment shaders to
+     ATI_fragment_shader, with multipass where they fit and a clear refusal where they do not;
+   - emulate what can be emulated: FBOs over pbuffers, NPOT over rectangle textures, float textures packed into
+     8/16 bit.
+
+   What R200-class cards can and cannot run (no float render targets, short fragment shaders, low precision) is in
+   [docs/DESIGN.md section 8](docs/DESIGN.md). Measured against 2-3 games chosen by the user. Loading the layer into
+   games needs a per-game KernelEx-NG option (static imports, Windows 9x-built games).
+4. Other card families (GeForce 3/4: NV_register_combiners/texture_shader).
 
 ## Tools
 
