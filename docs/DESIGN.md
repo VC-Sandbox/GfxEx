@@ -15,13 +15,56 @@ what was measured and why the design looks the way it does.
 | Limits | max texture 2048, viewport 2048x2048 |
 | Direct3D | that machine had DirectX 6.1 only. Basilisk's ANGLE (libGLESv2 imports d3d9.dll) cannot load there |
 
-## 2. Why not Direct3D 9 / ANGLE
+## 2. Why not Direct3D 9 / ANGLE (for UXP; Mypal 78 changed this - see section 2a)
 
 - UXP has no Direct3D 9 compositor. Compositing on Windows is D3D11, OpenGL through WGL (desktop GL, not ANGLE), or
   Basic (CPU). ANGLE is used only for WebGL, which normal YouTube playback does not use.
 - The ANGLE bundled with Basilisk (2.1.0) requires pixel shader 3.0 (`cmp PixelShaderVersion, 0xFFFF0300`), not 2.0.
   A D3D9 layer would have to turn ps_3_0 into ps_1_4: 16 samplers -> 6, 224 constants -> 8, loops, IEEE floats.
 - Result: no gain for YouTube from a D3D9 layer. OpenGL is the route that reaches the compositor.
+
+## 2a. Route B (chosen first, 2026-12-19): a d3d9.dll layer for Mypal 78's Direct3D 9 compositor
+
+Mypal 78 (Firefox ESR 78 base) has a Direct3D 9 compositor and tries it **by default** (no prefs). On the test PC with
+DirectX 6.1 it failed at "[D3D9] Failed to load symbols" (no d3d9.dll). After installing DirectX 9.0c (December 2006
+redistributable, the last one for Windows 98) and restarting, it fails at exactly one place:
+"[D3D9] insufficient capabilities".
+
+Mypal 78's `DeviceManagerD3D9::VerifyCaps` (xul.dll, decoded from the D3DCAPS9 offsets) and the test PC's caps
+(KernelEx-NG probes/d3d9caps.c, `ati3d2ag.dll` 4.14.1.4011):
+
+| Check | Needs | Radeon 9000 (Win98 driver) |
+|---|---|---|
+| DevCaps TEXTUREVIDEOMEMORY | yes | yes |
+| PrimitiveMiscCaps CULLNONE | yes | yes |
+| SrcBlendCaps ZERO/ONE/SRCCOLOR, DestBlendCaps INVSRCALPHA | yes | yes |
+| RasterCaps SCISSORTEST | yes | yes |
+| TextureCaps ALPHA, not SQUAREONLY; POW2 only with NONPOW2CONDITIONAL | yes | yes (both bits set) |
+| TextureFilterCaps MIN/MAG LINEAR, TextureAddressCaps CLAMP | yes | yes |
+| min(MaxTextureWidth, Height) >= 1024 | yes | 2048 |
+| **VertexShaderVersion >= 2.0** | yes | **1.1** |
+| **PixelShaderVersion >= 2.0** | yes | **1.4** |
+| Caps2 DYNAMICTEXTURES (optional) | - | yes |
+
+Also measured: HAL device with hardware and with software vertex processing, A8R8G8B8 render-target textures,
+6 simultaneous textures, 8 blend stages, PixelShader1xMaxValue 8, MaxStreams 12; no Direct3DCreate9Ex (9x runtime).
+
+So the layer has one gap to close. Plan:
+1. A `d3d9.dll` wrapper (plugged in like `OpenGLLayer`, via a KernelEx-NG setting; Windows 98's real d3d9.dll stays in
+   SYSTEM) that forwards to the real runtime and reports VS/PS 2.0.
+2. Vertex shaders: create the device with software vertex processing (the D3D9 runtime runs vs_2_0 on the CPU; the
+   compositor draws a few quads per frame).
+3. Pixel shaders: Mypal's compositor ships a fixed set of precompiled ps_2_0 shaders (RGB/RGBA x opacity, YCbCr,
+   component alpha, solid colour, masks). Translate each to ps_1_4 (6 textures, 2 phases, range +-8); the YCbCr
+   conversion is already proven to fit (section 4/5). What does not fit must fail cleanly.
+4. Stage 1 = report 2.0 and log every CreatePixelShader/CreateVertexShader (bytecode dump) to see the exact set.
+5. Gate: about:support shows the D3D9 compositor; pages and video draw correctly; 30 min stable; KEXPROF shows the
+   compositor's CPU share (Skia bilinear scaling ~40% of the main process during 480p video, the 16-bit GDI blit ~16%,
+   YUV->RGB ~5%) gone.
+
+Note: the DirectX 9.0c setup itself crashed in its Managed DirectX step on that PC under KernelEx-NG b208 (the .NET
+Framework module rules told .NET 2.0 "Windows XP" inside a Windows 98 program); fixed in KernelEx-NG (kexver profile
+15). The DirectX core runtime was installed before that step.
 
 ## 3. What Gecko's OpenGL compositor needs (UXP source)
 
