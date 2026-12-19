@@ -1,6 +1,6 @@
 # UXP: the OpenGL compositor on Windows crashes at its first WGL initialisation
 
-Found while preparing GL-Ex's browser gate (2026-12-19). This is a bug in UXP (Basilisk 52.9.2026.11.01; the same
+Found while preparing the OpenGL layer's browser gate (GfxEx, then GL-Ex) (2026-12-19). This is a bug in UXP (Basilisk 52.9.2026.11.01; the same
 code is in UXP master 90d8cde7 of 2026-12-18), independent of the OpenGL driver: it reproduces with a full
 OpenGL 4.5 driver (Mesa llvmpipe under Wine) and on a Windows 98 SE PC.
 
@@ -32,4 +32,4 @@ Either of:
 - in `WGLLibrary::EnsureInitialized`, skip the FEATURE_DX_INTEROP2 blocklist query off the main thread (DX interop is
   only used with the D3D11 compositor).
 
-Not patched here: GL-Ex and KernelEx-NG never change a browser's code.
+Not patched here: GfxEx and KernelEx-NG never change a browser's code.

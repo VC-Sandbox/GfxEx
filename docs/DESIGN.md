@@ -1,4 +1,4 @@
-# GL-Ex design notes
+# GfxEx design notes
 
 Starting point: Basilisk (UXP, Gecko-based) on Windows 98 SE + KernelEx-NG, on a Mobility Radeon 9000 (R250) with
 the last Windows 98 Catalyst driver (2004). The same analysis applies to other R200-family cards. This file records
@@ -141,7 +141,7 @@ frame generator, which stands in for the decoder.
 
 ## 8. Phase 2: OpenGL 2.0 compatibility for games
 
-After the browser prototype passes, GL-Ex grows from "the shaders one browser generates" to "OpenGL 2.0 as games use
+After the browser prototype passes, the OpenGL layer grows from "the shaders one browser generates" to "OpenGL 2.0 as games use
 it". The same translator does the work, but it must now handle arbitrary GLSL 1.10. Each shader gets one of three
 outcomes, decided at link time and logged:
 
@@ -167,7 +167,7 @@ Fragment features with no R200 equivalent:
 
 ### 8.2 Missing GL 2.0 features (driver extension list checked with tools/glcaps.c)
 
-| GL 2.0 feature | R200 driver has | GL-Ex plan |
+| GL 2.0 feature | R200 driver has | GfxEx plan |
 |---|---|---|
 | Framebuffer objects (EXT_fbo, used by nearly every 2.0 game) | none | pbuffers (WGL_ARB_pbuffer) + copy into the texture; POT render-to-texture direct (WGL_ARB_render_texture). Slower than real FBOs; depth/stencil attachments only as pbuffer depth |
 | NPOT textures | EXT_texture_rectangle only | rectangle textures with coordinate scaling in the translated shader; no mipmaps / REPEAT on NPOT, so pad to POT when a game needs them |
@@ -204,7 +204,7 @@ Honest classes, before any measurement:
 - **Also limited by speed:** an R250 has ~4 pixel pipelines at ~250 MHz, and multipass multiplies fill cost. Even
   correct output can be too slow for shader-heavy games at high resolutions.
 
-### 8.4 How games reach GL-Ex on Windows 98
+### 8.4 How games reach the OpenGL layer on Windows 98
 
 KernelEx-NG's `OpenGLLayer` hook covers modern (NT-built) programs that load opengl32.dll with LoadLibrary. Most
 games instead import OPENGL32 statically, and many are built as Windows 9x programs. Phase 2 therefore also needs a
@@ -227,7 +227,7 @@ Priority (2026-12-19): the browser/video path (phase 1) comes first; games after
 
 ## 9. Rules
 
-- Never patch a program or its shipped DLLs. GL-Ex is a separate DLL that a program gets only through an opt-in
+- Never patch a program or its shipped DLLs. GfxEx is a separate DLL that a program gets only through an opt-in
   setting (KernelEx-NG's `OpenGLLayer`).
 - No Microsoft or vendor code in this repository.
 - Measure before changing: each assumption above names the probe or source line it comes from.
