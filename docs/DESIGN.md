@@ -167,7 +167,12 @@ Phase 2 is measured against 2-3 concrete games chosen by the user. Each one gets
 - which of its shaders translate, emulate or refuse;
 - fps and correctness on the Radeon 9000.
 
-Not yet chosen.
+First target (2026-12-19): **Minecraft Java 1.16.5**. It mostly uses fixed-function OpenGL and may run on
+the R200 driver with little or no translation; Java + LWJGL on Windows 98 is the KernelEx-NG side of it. Newer versions
+(1.17+) require an OpenGL 3.2 core context; that is beyond what R200-class hardware can be made to offer and is
+only revisited for newer cards. 1-2 more targets to be chosen.
+
+Priority (2026-12-19): the browser/video path (phase 1) comes first; games after it.
 
 ## 9. Rules
 
