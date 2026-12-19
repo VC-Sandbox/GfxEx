@@ -88,6 +88,11 @@ frame generator, which stands in for the decoder.
    driver, Mesa 4.5 included. Until UXP fixes it, the browser gate cannot pass. See
    [UXP-WGL-COMPOSITOR-CRASH.md](UXP-WGL-COMPOSITOR-CRASH.md).
 2. A 2004 Windows 98 ICD under a browser's load (many textures, several contexts, pbuffers) may be unstable.
+   Measured (2026-12-19, Radeon 9000 ICD): its wglChoosePixelFormatARB (and likely every WGL extension entry)
+   jumps to address 0 on a thread that never had a GL context current; it works with a context current or after
+   wglMakeCurrent(0,0) on a thread that had one. Mypal 78 makes that call from such a thread (WebGL setup) and
+   crashes. The layer must make a hidden context current on the calling thread before forwarding WGL extension
+   calls.
 3. Colour matrix, blur and advanced blend modes cannot fit ps_1_4. They must fail cleanly.
 4. VRAM is 32-64 MB. A full-window layer at 1400x1050 is about 6 MB.
 
