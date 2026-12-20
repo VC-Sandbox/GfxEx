@@ -96,8 +96,21 @@ it gets the real d3d9.dll unchanged, without a log. For listed programs on hardw
 | VP9 360p | 213, 159, 180 | 44, 41, 263 |
 | VP9 480p | 355, 460, 395 | 132, 137, 438 |
 
-  With GPU compositing the CPU is half idle, yet frames still drop, and VP9 usually drops more than in Basic mode.
-  So the GPU path waits on something other than the CPU, probably per-frame plane uploads or Present. Not
-  investigated yet.
+  Investigated afterwards (statistics mode, `Stats`="1"):
+  - The D3D9 work is not the bottleneck: all calls together take about 80 ms per second, and Gecko attempts about
+    60 composites per second.
+  - The test clips carry 6-channel 48 kHz audio, and Gecko's playback clock follows the audio output, even when
+    muted. On this PC, 40 s clips WITH audio took 52-63 s to play in both modes.
+  - The same clips with the audio track removed (stream copy) play in real time (40.3 s) and drop:
+
+| Clip, no audio | GPU (D3D9 layer) | Basic (CPU) |
+|---|---|---|
+| H.264 480p | 4 | 2 |
+| H.264 720p | 46 | 548 |
+| VP9 360p | 0 | 1 |
+| VP9 480p | 167 | 391 |
+
+  So the stutter with these clips comes from the audio path on Windows 98, not from video compositing. With that
+  out of the way, GPU compositing makes 720p H.264 nearly smooth, and halves the drops of 480p VP9.
 - **Shutdown:** Mypal 78 sometimes does not finish closing; Gecko's shutdown terminator ends it. This happens with
   the layer off too (2 of 5 closes off, 1 of 5 on), so it is not caused by the layer.
