@@ -22,3 +22,23 @@ thunks (`gen_oglfwd.py` -> `ogl_thunks.S`; resolved on first call, so no argumen
 `wglGetProcAddress`, marked `yes` or `MISSING` in the driver. Test PC (Windows 98 SE, ATI driver 1.3.4067):
 GLCAPS through the layer sees the driver unchanged; GLBENCH GPU path 2.55 ms/frame at 854x480 (2.6 ms without the
 layer). Wine: the same.
+
+## What Minecraft Java 1.16.5 needs (public sources, checked 2026-12-20; no game code used)
+
+- **OpenGL 2.0.** Required since 1.15 (snapshot 19w34a); 1.17 moved to 3.2 core, so 1.16.5 is the last version
+  within reach. GLFW 3.3 (in LWJGL 3.2.2, which 1.16.5 uses on Windows with Java 8) parses `GL_VERSION` after making
+  the context and fails with "Requested OpenGL version 2.0, got version 1.3" below that, also on the plain
+  `wglCreateContext` path. So the layer must report a `GL_VERSION` of 2.0 that `sscanf("%d.%d")` reads, and must not
+  advertise `WGL_ARB_create_context` unless it implements it.
+- **Vertex buffer objects** always (the option to turn them off went in 18w44a); the driver has ARB_vertex_buffer_object,
+  so the core 1.5 names map onto it.
+- **Framebuffer objects.** 1.14 on a GL 1.4 driver stops with "The driver does not appear to support framebuffer
+  objects" (MC-164136); the FBO switch also went in 18w44a. The R250 driver has none: emulate over pbuffers /
+  render-to-texture.
+- **GLSL 1.10** for the post effects (entity outline / glowing, spectator mob views); "Fabulous" graphics needs more
+  (several render targets with depth) and comes last. Fast/Fancy world drawing is fixed-function.
+- **Loading:** GLFW loads `opengl32.dll` by bare name (`LoadLibraryA`), LWJGL as library "opengl32" (its own search
+  path, then the system search, then `java.library.path`). So `opengl32.dll` beside `javaw.exe` is found unless a
+  launcher points `org.lwjgl.librarypath` at a folder with another copy.
+- LWJGL 3.2.2's natives are subsystem 6.0 DLLs importing post-98 APIs: KernelEx-NG runs them on Windows 98.
+- Mesa (llvmpipe) is no fallback on this machine: the Windows 98 builds need SSE3 (Pentium M has SSE2).
