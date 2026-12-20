@@ -34,6 +34,7 @@ typedef struct GD3D9 { const IDirect3D9Vtbl *lpVtbl; IDirect3D9 *real; LONG ref;
 typedef struct { IDirect3DPixelShader9 *ps; unsigned flags; int entry; IDirect3DPixelShader9 *var[NVAR]; } PSMAP;
 #define NSUB 256                    /* textures created as L8 for A8 */
 #define NVSMAP 512                  /* vertex shaders with a remapped twin */
+#define NSC 16                      /* swap chain wrappers per device (statistics only) */
 #define NSTAGE 8                    /* texture stages the layer moves */
 #define NSAMP 14                    /* sampler state types 1..13 (D3DSAMP_ADDRESSU..D3DSAMP_DMAPOFFSET) */
 typedef struct GDEV9 {
@@ -62,6 +63,8 @@ typedef struct GDEV9 {
     IDirect3DPixelShader9 *cur_ps;  /* the program's bound pixel shader (one reference held; translating devices) */
     IDirect3DVertexShader9 *bound_vs; /* given to the real device (cur_vs or its twin) */
     unsigned evict;                 /* round-robin slot for full map tables */
+    LONGLONG scene_t0;              /* statistics: start of the open BeginScene */
+    struct GSC *sc[NSC]; int nsc;   /* statistics: swap chain wrappers (one per real swap chain) */
 } GDEV9;
 #include "gecko_ps14.h"
 
@@ -100,14 +103,16 @@ static void log_open(void)
 
 /* ------------------------------------------------------------------ the real d3d9.dll */
 /* is this process one of HKLM\Software\GfxEx\D3D9 "Programs" (exe base names, ';' or ',' separated)? */
-static int g_active;
+static int g_active, g_stats;
 static void program_check(void)
 {
-    char exe[MAX_PATH], list[1024], *b = exe, *p, *q; HKEY k; DWORD t = 0, cb = sizeof(list) - 1; LONG r;
+    char exe[MAX_PATH], list[1024], *b = exe, *p, *q; HKEY k; DWORD t = 0, cb = sizeof(list) - 1; LONG r; int stats = 0;
     if (!GetModuleFileNameA(NULL, exe, MAX_PATH)) return;
     for (p = exe; *p; p++) if (*p == '\\' || *p == '/') b = p + 1;
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\GfxEx\\D3D9", 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) return;
     r = RegQueryValueExA(k, "Programs", NULL, &t, (LPBYTE)list, &cb);
+    {   char v[8]; DWORD tv = 0, cv = sizeof(v) - 1;          /* "Stats" = "1": per-second call timings in the log */
+        if (RegQueryValueExA(k, "Stats", NULL, &tv, (LPBYTE)v, &cv) == ERROR_SUCCESS && tv == REG_SZ && cv && v[0] == '1') stats = 1; }
     RegCloseKey(k);
     if (r != ERROR_SUCCESS || t != REG_SZ) return;
     list[cb < sizeof(list) ? cb : sizeof(list) - 1] = 0;
@@ -120,6 +125,7 @@ static void program_check(void)
         *q = c; while (*q == ' ') q++;
         if (g_active) break;
     }
+    g_stats = g_active && stats;             /* statistics only for listed programs */
 }
 typedef IDirect3D9 *(WINAPI *T_C9)(UINT);
 static FARPROC real_proc(const char *n)
@@ -144,6 +150,56 @@ static FARPROC real_proc(const char *n)
     return g_real ? GetProcAddress(g_real, n) : NULL;
 }
 
+/* ------------------------------------------------------------------ statistics (HKLM\Software\GfxEx\D3D9 "Stats"="1")
+ * Per call type: count, total and worst time; one log line per second (written at a present). Device thread only
+ * in practice (Gecko's compositor); a lock keeps the counters consistent anyway. */
+enum { ST_PRESENT, ST_SCPRESENT, ST_UPDSURF, ST_UPDTEX, ST_DRAW, ST_SCENE, ST_CLEAR, ST_STRETCH, ST_GETRT, ST_APPLY, ST_CTSYS, ST_CTDEF, ST_CTOTHER, ST_TCL, ST_N };
+static const char *const ST_NAME[ST_N] = { "Present", "SC.Present", "UpdateSurface", "UpdateTexture", "Draw", "Begin..EndScene",
+                                           "Clear", "StretchRect", "GetRenderTargetData", "stage layout",
+                                           "CreateTexture(SYSTEMMEM)", "CreateTexture(DEFAULT)", "CreateTexture(other)",
+                                           "TestCooperativeLevel" };
+static struct { DWORD n; LONGLONG sum, max; } g_st[ST_N];
+static LONGLONG g_freq, g_st_t0, g_last_present, g_max_gap; static DWORD g_upd_kb, g_presents;
+static CRITICAL_SECTION g_scs;
+static LONGLONG qpc(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+static void st_init(void)                   /* DllMain (process attach) when statistics are on */
+{
+    InitializeCriticalSection(&g_scs);
+    { LARGE_INTEGER f; QueryPerformanceFrequency(&f); g_freq = f.QuadPart ? f.QuadPart : 1; }
+    g_st_t0 = qpc();
+}
+static void st_add(int k, LONGLONG t0)
+{
+    LONGLONG d = qpc() - t0;
+    EnterCriticalSection(&g_scs);
+    g_st[k].n++; g_st[k].sum += d; if (d > g_st[k].max) g_st[k].max = d;
+    LeaveCriticalSection(&g_scs);
+}
+static DWORD US(LONGLONG x)                  /* microseconds; double: no 64-bit division (no libgcc import) */
+{
+    double u = (double)x * 1000000.0 / (double)g_freq;
+    return u <= 0.0 ? 0 : u >= 4294967295.0 ? 0xFFFFFFFFu : (DWORD)u;
+}
+static void st_present_mark(void)      /* after each present: gap statistics, and the per-second line */
+{
+    LONGLONG now = qpc(); int k; char line[1024]; int n;
+    EnterCriticalSection(&g_scs);
+    g_presents++;
+    if (g_last_present && now - g_last_present > g_max_gap) g_max_gap = now - g_last_present;
+    g_last_present = now;
+    if (now - g_st_t0 >= g_freq) {
+        n = wsprintfA(line, "stats %lu ms: presents %lu, longest gap %lu ms, uploads %lu KB |", US(now - g_st_t0) / 1000, g_presents, US(g_max_gap) / 1000, g_upd_kb);
+        for (k = 0; k < ST_N; k++) if (g_st[k].n && n < (int)sizeof(line) - 80)
+            n += wsprintfA(line + n, " %s %lu: %lu us (max %lu)", ST_NAME[k], g_st[k].n, US(g_st[k].sum), US(g_st[k].max));
+        lstrcpyA(line + n, "\r\n");
+        for (k = 0; k < ST_N; k++) g_st[k].n = 0, g_st[k].sum = g_st[k].max = 0;
+        g_presents = 0; g_max_gap = 0; g_upd_kb = 0; g_st_t0 = now;
+        LeaveCriticalSection(&g_scs);
+        lputs(line);
+        return;
+    }
+    LeaveCriticalSection(&g_scs);
+}
 /* ------------------------------------------------------------------ caps */
 static void patch_caps(D3DCAPS9 *c, const char *who)
 {
@@ -340,6 +396,8 @@ static HRESULT STDMETHODCALLTYPE D9_CreateDevice(GD3D9 *This, UINT Adapter, D3DD
         fl = (fl & ~(D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING)) | D3DCREATE_SOFTWARE_VERTEXPROCESSING;
     if (swvp || adapter_xlate(This->real, Adapter, DeviceType)) fl &= ~D3DCREATE_PUREDEVICE;   /* the layer reads state back */
     hr = This->real->lpVtbl->CreateDevice(This->real, Adapter, DeviceType, hFocusWindow, fl, pPresentationParameters, &d);
+    if (pPresentationParameters) lprintf("  present parameters: swap effect %u, interval %08lx, buffers %u, flags %08lx\r\n",
+        (UINT)pPresentationParameters->SwapEffect, pPresentationParameters->PresentationInterval, pPresentationParameters->BackBufferCount, pPresentationParameters->Flags);
     lprintf("CreateDevice(adapter %u, type %u, flags %08lx -> %08lx, %lux%lu fmt %lu windowed %d) -> hr %08lx\r\n",
             Adapter, (UINT)DeviceType, BehaviorFlags, fl, pPresentationParameters ? pPresentationParameters->BackBufferWidth : 0,
             pPresentationParameters ? pPresentationParameters->BackBufferHeight : 0,
@@ -672,27 +730,36 @@ static void stages_resync(GDEV9 *This)
 }
 static void STAGES_FOR_DRAW(GDEV9 *This)
 {
+    LONGLONG t0;
     if (!This->stages_on) return;
+    t0 = g_stats ? qpc() : 0;
     EnterCriticalSection(&This->cs);
     if (This->dirty) stages_apply(This);
     LeaveCriticalSection(&This->cs);
+    if (g_stats) st_add(ST_APPLY, t0);
 }
 static HRESULT STDMETHODCALLTYPE DV_DrawPrimitive(GDEV9 *This, D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)
 {
     STAGES_FOR_DRAW(This);
-    return This->real->lpVtbl->DrawPrimitive(This->real, PrimitiveType, StartVertex, PrimitiveCount);
+    {   LONGLONG t0 = g_stats ? qpc() : 0; HRESULT hr = This->real->lpVtbl->DrawPrimitive(This->real, PrimitiveType, StartVertex, PrimitiveCount);
+        if (g_stats) st_add(ST_DRAW, t0);
+        return hr; }
 }
 static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitive(GDEV9 *This, D3DPRIMITIVETYPE t, INT BaseVertexIndex, UINT MinVertexIndex,
     UINT NumVertices, UINT startIndex, UINT primCount)
 {
     STAGES_FOR_DRAW(This);
-    return This->real->lpVtbl->DrawIndexedPrimitive(This->real, t, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+    {   LONGLONG t0 = g_stats ? qpc() : 0; HRESULT hr = This->real->lpVtbl->DrawIndexedPrimitive(This->real, t, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+        if (g_stats) st_add(ST_DRAW, t0);
+        return hr; }
 }
 static HRESULT STDMETHODCALLTYPE DV_DrawPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE t, UINT PrimitiveCount, CONST void *pVertexStreamZeroData,
     UINT VertexStreamZeroStride)
 {
     STAGES_FOR_DRAW(This);
-    return This->real->lpVtbl->DrawPrimitiveUP(This->real, t, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride);
+    {   LONGLONG t0 = g_stats ? qpc() : 0; HRESULT hr = This->real->lpVtbl->DrawPrimitiveUP(This->real, t, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride);
+        if (g_stats) st_add(ST_DRAW, t0);
+        return hr; }
 }
 static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE t, UINT MinVertexIndex, UINT NumVertices,
     UINT PrimitiveCount, CONST void *pIndexData, D3DFORMAT IndexDataFormat, CONST void *pVertexStreamZeroData, UINT VertexStreamZeroStride)
@@ -802,6 +869,133 @@ static HRESULT STDMETHODCALLTYPE DV_GetPixelShaderConstantF(GDEV9 *This, UINT St
     LeaveCriticalSection(&This->cs);
     return D3D_OK;
 }
+#define TIMED(k, call) do { LONGLONG t0_ = g_stats ? qpc() : 0; hr = (call); if (g_stats) st_add((k), t0_); } while (0)
+static HRESULT STDMETHODCALLTYPE DV_Present(GDEV9 *This, const RECT *src_rect, const RECT *dst_rect, HWND dst_window_override, const RGNDATA *dirty_region)
+{
+    HRESULT hr; TIMED(ST_PRESENT, This->real->lpVtbl->Present(This->real, src_rect, dst_rect, dst_window_override, dirty_region));
+    if (g_stats) st_present_mark();
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_BeginScene(GDEV9 *This)
+{
+    HRESULT hr = This->real->lpVtbl->BeginScene(This->real);
+    if (g_stats && SUCCEEDED(hr)) This->scene_t0 = qpc();
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_EndScene(GDEV9 *This)
+{
+    HRESULT hr = This->real->lpVtbl->EndScene(This->real);
+    if (g_stats && This->scene_t0) { st_add(ST_SCENE, This->scene_t0); This->scene_t0 = 0; }
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_Clear(GDEV9 *This, DWORD rect_count, const D3DRECT *rects, DWORD flags, D3DCOLOR color, float z, DWORD stencil)
+{
+    HRESULT hr; TIMED(ST_CLEAR, This->real->lpVtbl->Clear(This->real, rect_count, rects, flags, color, z, stencil)); return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_StretchRect(GDEV9 *This, IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface,
+    const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter)
+{
+    HRESULT hr; TIMED(ST_STRETCH, This->real->lpVtbl->StretchRect(This->real, src_surface, src_rect, dst_surface, dst_rect, filter)); return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_GetRenderTargetData(GDEV9 *This, IDirect3DSurface9 *pRenderTarget, IDirect3DSurface9 *pDestSurface)
+{
+    HRESULT hr; TIMED(ST_GETRT, This->real->lpVtbl->GetRenderTargetData(This->real, pRenderTarget, pDestSurface)); return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_UpdateSurface(GDEV9 *This, IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface,
+    const POINT *dst_point)
+{
+    HRESULT hr; TIMED(ST_UPDSURF, This->real->lpVtbl->UpdateSurface(This->real, src_surface, src_rect, dst_surface, dst_point));
+    if (g_stats && SUCCEEDED(hr)) {
+        D3DSURFACE_DESC d; DWORD px = 0;
+        if (src_rect) px = (DWORD)(src_rect->right - src_rect->left) * (DWORD)(src_rect->bottom - src_rect->top);
+        else if (src_surface && SUCCEEDED(src_surface->lpVtbl->GetDesc(src_surface, &d))) px = d.Width * d.Height;
+        if (src_surface && SUCCEEDED(src_surface->lpVtbl->GetDesc(src_surface, &d)))
+            px *= (d.Format == D3DFMT_L8 || d.Format == D3DFMT_A8) ? 1 : (d.Format == D3DFMT_A8L8 || d.Format == D3DFMT_R5G6B5) ? 2 : 4;
+        EnterCriticalSection(&g_scs); g_upd_kb += px >> 10; LeaveCriticalSection(&g_scs);
+    }
+    return hr;
+}
+/* Gecko's D3D9 compositor calls this at the start of every composite attempt, also ones that then draw nothing */
+static HRESULT STDMETHODCALLTYPE DV_TestCooperativeLevel(GDEV9 *This)
+{
+    HRESULT hr; TIMED(ST_TCL, This->real->lpVtbl->TestCooperativeLevel(This->real)); return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_UpdateTexture(GDEV9 *This, IDirect3DBaseTexture9 *src, IDirect3DBaseTexture9 *dst)
+{
+    HRESULT hr; TIMED(ST_UPDTEX, This->real->lpVtbl->UpdateTexture(This->real, src, dst)); return hr;
+}
+/* ---- swap chains: wrapped only while statistics are on, to time their Present */
+typedef struct GSC { const IDirect3DSwapChain9Vtbl *lpVtbl; IDirect3DSwapChain9 *real; LONG ref; GDEV9 *dev; } GSC;
+static HRESULT STDMETHODCALLTYPE SC_QueryInterface(GSC *This, REFIID riid, void **ppv)
+{
+    if (!ppv) return E_POINTER;
+    if (same_iid(riid, &IID_IUnknown) || same_iid(riid, &IID_IDirect3DSwapChain9)) { *ppv = This; InterlockedIncrement(&This->ref); return S_OK; }
+    *ppv = NULL; return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE SC_AddRef(GSC *This) { return (ULONG)InterlockedIncrement(&This->ref); }
+static ULONG STDMETHODCALLTYPE SC_Release(GSC *This)
+{
+    LONG r;
+    EnterCriticalSection(&This->dev->cs);    /* the map lookup in sc_wrap must not hand out a dying wrapper */
+    if ((r = InterlockedDecrement(&This->ref)) == 0) {
+        GDEV9 *d = This->dev; int i;
+        for (i = 0; i < d->nsc; i++) if (d->sc[i] == This) { d->sc[i] = d->sc[--d->nsc]; break; }
+        LeaveCriticalSection(&d->cs);
+        This->real->lpVtbl->Release(This->real); HeapFree(GetProcessHeap(), 0, This); DV_Release(d);
+        return 0;
+    }
+    LeaveCriticalSection(&This->dev->cs);
+    return (ULONG)r;
+}
+static HRESULT STDMETHODCALLTYPE SC_Present(GSC *This, const RECT *s, const RECT *d, HWND w, const RGNDATA *r, DWORD f)
+{
+    HRESULT hr; TIMED(ST_SCPRESENT, This->real->lpVtbl->Present(This->real, s, d, w, r, f));
+    st_present_mark();
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE SC_GetFrontBufferData(GSC *This, IDirect3DSurface9 *p) { return This->real->lpVtbl->GetFrontBufferData(This->real, p); }
+static HRESULT STDMETHODCALLTYPE SC_GetBackBuffer(GSC *This, UINT i, D3DBACKBUFFER_TYPE t, IDirect3DSurface9 **pp) { return This->real->lpVtbl->GetBackBuffer(This->real, i, t, pp); }
+static HRESULT STDMETHODCALLTYPE SC_GetRasterStatus(GSC *This, D3DRASTER_STATUS *p) { return This->real->lpVtbl->GetRasterStatus(This->real, p); }
+static HRESULT STDMETHODCALLTYPE SC_GetDisplayMode(GSC *This, D3DDISPLAYMODE *p) { return This->real->lpVtbl->GetDisplayMode(This->real, p); }
+static HRESULT STDMETHODCALLTYPE SC_GetDevice(GSC *This, IDirect3DDevice9 **pp)
+{
+    if (!pp) return D3DERR_INVALIDCALL;
+    InterlockedIncrement(&This->dev->ref); *pp = (IDirect3DDevice9 *)This->dev; return D3D_OK;
+}
+static HRESULT STDMETHODCALLTYPE SC_GetPresentParameters(GSC *This, D3DPRESENT_PARAMETERS *p) { return This->real->lpVtbl->GetPresentParameters(This->real, p); }
+static const IDirect3DSwapChain9Vtbl SC_vtbl = {
+    (void *)SC_QueryInterface, (void *)SC_AddRef, (void *)SC_Release, (void *)SC_Present, (void *)SC_GetFrontBufferData,
+    (void *)SC_GetBackBuffer, (void *)SC_GetRasterStatus, (void *)SC_GetDisplayMode, (void *)SC_GetDevice, (void *)SC_GetPresentParameters };
+/* the one wrapper of a real swap chain (the caller's reference on real is handed over to it) */
+static IDirect3DSwapChain9 *sc_wrap(GDEV9 *d, IDirect3DSwapChain9 *real)
+{
+    GSC *w = NULL; int i;
+    if (!real) return real;
+    EnterCriticalSection(&d->cs);
+    for (i = 0; i < d->nsc; i++) if (d->sc[i]->real == real) { w = d->sc[i]; InterlockedIncrement(&w->ref); break; }
+    if (w) { LeaveCriticalSection(&d->cs); real->lpVtbl->Release(real); return (IDirect3DSwapChain9 *)w; }
+    if (d->nsc < NSC && (w = (GSC *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*w))) != NULL) {
+        w->lpVtbl = &SC_vtbl; w->real = real; w->ref = 1; w->dev = d; InterlockedIncrement(&d->ref);
+        d->sc[d->nsc++] = w;
+    }
+    LeaveCriticalSection(&d->cs);
+    return w ? (IDirect3DSwapChain9 *)w : real;     /* table full: unwrapped (not timed) */
+}
+static HRESULT STDMETHODCALLTYPE DV_CreateAdditionalSwapChain(GDEV9 *This, D3DPRESENT_PARAMETERS *pp, IDirect3DSwapChain9 **ppSC)
+{
+    HRESULT hr = This->real->lpVtbl->CreateAdditionalSwapChain(This->real, pp, ppSC);
+    if (g_active && pp) lprintf("CreateAdditionalSwapChain %ux%u fmt %lu buffers %u swap effect %u interval %08lx flags %08lx windowed %d -> hr %08lx\r\n",
+        pp->BackBufferWidth, pp->BackBufferHeight, (DWORD)pp->BackBufferFormat, pp->BackBufferCount, (UINT)pp->SwapEffect,
+        pp->PresentationInterval, pp->Flags, pp->Windowed, (DWORD)hr);
+    if (g_stats && SUCCEEDED(hr) && ppSC) *ppSC = sc_wrap(This, *ppSC);
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_GetSwapChain(GDEV9 *This, UINT i, IDirect3DSwapChain9 **ppSC)
+{
+    HRESULT hr = This->real->lpVtbl->GetSwapChain(This->real, i, ppSC);
+    if (g_stats && SUCCEEDED(hr) && ppSC) *ppSC = sc_wrap(This, *ppSC);
+    return hr;
+}
 static HRESULT STDMETHODCALLTYPE DV_SetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value)
 {
     if (!This->stages_on || This->recording || Sampler >= NSTAGE || (DWORD)Type < 1 || (DWORD)Type >= NSAMP)
@@ -869,7 +1063,9 @@ static HRESULT STDMETHODCALLTYPE DV_CreateTexture(GDEV9 *This, UINT Width, UINT 
     D3DPOOL Pool, IDirect3DTexture9 **ppTexture, HANDLE *pSharedHandle)
 {
     D3DFORMAT f = (Format == D3DFMT_A8 && !This->a8_ok) ? D3DFMT_L8 : Format;
-    HRESULT hr = This->real->lpVtbl->CreateTexture(This->real, Width, Height, Levels, Usage, f, Pool, ppTexture, pSharedHandle);
+    HRESULT hr;
+    TIMED(Pool == D3DPOOL_SYSTEMMEM ? ST_CTSYS : Pool == D3DPOOL_DEFAULT ? ST_CTDEF : ST_CTOTHER,
+          This->real->lpVtbl->CreateTexture(This->real, Width, Height, Levels, Usage, f, Pool, ppTexture, pSharedHandle));
     {   static LONG k; if (InterlockedIncrement(&k) <= 60 || FAILED(hr))
         lprintf("CreateTexture %ux%u levels %u usage %08lx format %lu%s pool %u -> hr %08lx\r\n", Width, Height, Levels, Usage,
                 (DWORD)Format, f != Format ? " (as L8)" : "", (UINT)Pool, (DWORD)hr); }
@@ -944,6 +1140,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
         g_self = inst; DisableThreadLibraryCalls(inst);
         InitializeCriticalSection(&g_lcs); program_check();
         if (g_active) log_open();            /* other programs: pure forwarding, no log */
+        if (g_stats) st_init();
     } else if (reason == DLL_PROCESS_DETACH) {
         if (g_log != INVALID_HANDLE_VALUE) {
             lputs("process detach\r\n");

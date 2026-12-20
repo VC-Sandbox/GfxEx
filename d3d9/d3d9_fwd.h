@@ -53,8 +53,7 @@ static const IDirect3D9Vtbl D9_vtbl = {
 static HRESULT STDMETHODCALLTYPE DV_QueryInterface(GDEV9 *This, REFIID riid, void** ppvObject);
 static ULONG STDMETHODCALLTYPE DV_AddRef(GDEV9 *This);
 static ULONG STDMETHODCALLTYPE DV_Release(GDEV9 *This);
-static HRESULT STDMETHODCALLTYPE DV_TestCooperativeLevel(GDEV9 *This)
-{ return This->real->lpVtbl->TestCooperativeLevel(This->real); }
+static HRESULT STDMETHODCALLTYPE DV_TestCooperativeLevel(GDEV9 *This);
 static UINT STDMETHODCALLTYPE DV_GetAvailableTextureMem(GDEV9 *This)
 { return This->real->lpVtbl->GetAvailableTextureMem(This->real); }
 static HRESULT STDMETHODCALLTYPE DV_EvictManagedResources(GDEV9 *This)
@@ -71,15 +70,12 @@ static void STDMETHODCALLTYPE DV_SetCursorPosition(GDEV9 *This, int X, int Y, DW
 { return This->real->lpVtbl->SetCursorPosition(This->real, X, Y, Flags); }
 static WINBOOL STDMETHODCALLTYPE DV_ShowCursor(GDEV9 *This, WINBOOL bShow)
 { return This->real->lpVtbl->ShowCursor(This->real, bShow); }
-static HRESULT STDMETHODCALLTYPE DV_CreateAdditionalSwapChain(GDEV9 *This, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DSwapChain9** pSwapChain)
-{ return This->real->lpVtbl->CreateAdditionalSwapChain(This->real, pPresentationParameters, pSwapChain); }
-static HRESULT STDMETHODCALLTYPE DV_GetSwapChain(GDEV9 *This, UINT iSwapChain, IDirect3DSwapChain9** pSwapChain)
-{ return This->real->lpVtbl->GetSwapChain(This->real, iSwapChain, pSwapChain); }
+static HRESULT STDMETHODCALLTYPE DV_CreateAdditionalSwapChain(GDEV9 *This, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DSwapChain9** pSwapChain);
+static HRESULT STDMETHODCALLTYPE DV_GetSwapChain(GDEV9 *This, UINT iSwapChain, IDirect3DSwapChain9** pSwapChain);
 static UINT STDMETHODCALLTYPE DV_GetNumberOfSwapChains(GDEV9 *This)
 { return This->real->lpVtbl->GetNumberOfSwapChains(This->real); }
 static HRESULT STDMETHODCALLTYPE DV_Reset(GDEV9 *This, D3DPRESENT_PARAMETERS* pPresentationParameters);
-static HRESULT STDMETHODCALLTYPE DV_Present(GDEV9 *This, const RECT *src_rect, const RECT *dst_rect, HWND dst_window_override, const RGNDATA *dirty_region)
-{ return This->real->lpVtbl->Present(This->real, src_rect, dst_rect, dst_window_override, dirty_region); }
+static HRESULT STDMETHODCALLTYPE DV_Present(GDEV9 *This, const RECT *src_rect, const RECT *dst_rect, HWND dst_window_override, const RGNDATA *dirty_region);
 static HRESULT STDMETHODCALLTYPE DV_GetBackBuffer(GDEV9 *This, UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer)
 { return This->real->lpVtbl->GetBackBuffer(This->real, iSwapChain, iBackBuffer, Type, ppBackBuffer); }
 static HRESULT STDMETHODCALLTYPE DV_GetRasterStatus(GDEV9 *This, UINT iSwapChain, D3DRASTER_STATUS* pRasterStatus)
@@ -103,16 +99,12 @@ static HRESULT STDMETHODCALLTYPE DV_CreateRenderTarget(GDEV9 *This, UINT Width, 
 { return This->real->lpVtbl->CreateRenderTarget(This->real, Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle); }
 static HRESULT STDMETHODCALLTYPE DV_CreateDepthStencilSurface(GDEV9 *This, UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, WINBOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)
 { return This->real->lpVtbl->CreateDepthStencilSurface(This->real, Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle); }
-static HRESULT STDMETHODCALLTYPE DV_UpdateSurface(GDEV9 *This, IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const POINT *dst_point)
-{ return This->real->lpVtbl->UpdateSurface(This->real, src_surface, src_rect, dst_surface, dst_point); }
-static HRESULT STDMETHODCALLTYPE DV_UpdateTexture(GDEV9 *This, IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture)
-{ return This->real->lpVtbl->UpdateTexture(This->real, pSourceTexture, pDestinationTexture); }
-static HRESULT STDMETHODCALLTYPE DV_GetRenderTargetData(GDEV9 *This, IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface)
-{ return This->real->lpVtbl->GetRenderTargetData(This->real, pRenderTarget, pDestSurface); }
+static HRESULT STDMETHODCALLTYPE DV_UpdateSurface(GDEV9 *This, IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const POINT *dst_point);
+static HRESULT STDMETHODCALLTYPE DV_UpdateTexture(GDEV9 *This, IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture);
+static HRESULT STDMETHODCALLTYPE DV_GetRenderTargetData(GDEV9 *This, IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface);
 static HRESULT STDMETHODCALLTYPE DV_GetFrontBufferData(GDEV9 *This, UINT iSwapChain, IDirect3DSurface9* pDestSurface)
 { return This->real->lpVtbl->GetFrontBufferData(This->real, iSwapChain, pDestSurface); }
-static HRESULT STDMETHODCALLTYPE DV_StretchRect(GDEV9 *This, IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter)
-{ return This->real->lpVtbl->StretchRect(This->real, src_surface, src_rect, dst_surface, dst_rect, filter); }
+static HRESULT STDMETHODCALLTYPE DV_StretchRect(GDEV9 *This, IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter);
 static HRESULT STDMETHODCALLTYPE DV_ColorFill(GDEV9 *This, IDirect3DSurface9 *surface, const RECT *rect, D3DCOLOR color)
 { return This->real->lpVtbl->ColorFill(This->real, surface, rect, color); }
 static HRESULT STDMETHODCALLTYPE DV_CreateOffscreenPlainSurface(GDEV9 *This, UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)
@@ -125,12 +117,9 @@ static HRESULT STDMETHODCALLTYPE DV_SetDepthStencilSurface(GDEV9 *This, IDirect3
 { return This->real->lpVtbl->SetDepthStencilSurface(This->real, pNewZStencil); }
 static HRESULT STDMETHODCALLTYPE DV_GetDepthStencilSurface(GDEV9 *This, IDirect3DSurface9** ppZStencilSurface)
 { return This->real->lpVtbl->GetDepthStencilSurface(This->real, ppZStencilSurface); }
-static HRESULT STDMETHODCALLTYPE DV_BeginScene(GDEV9 *This)
-{ return This->real->lpVtbl->BeginScene(This->real); }
-static HRESULT STDMETHODCALLTYPE DV_EndScene(GDEV9 *This)
-{ return This->real->lpVtbl->EndScene(This->real); }
-static HRESULT STDMETHODCALLTYPE DV_Clear(GDEV9 *This, DWORD rect_count, const D3DRECT *rects, DWORD flags, D3DCOLOR color, float z, DWORD stencil)
-{ return This->real->lpVtbl->Clear(This->real, rect_count, rects, flags, color, z, stencil); }
+static HRESULT STDMETHODCALLTYPE DV_BeginScene(GDEV9 *This);
+static HRESULT STDMETHODCALLTYPE DV_EndScene(GDEV9 *This);
+static HRESULT STDMETHODCALLTYPE DV_Clear(GDEV9 *This, DWORD rect_count, const D3DRECT *rects, DWORD flags, D3DCOLOR color, float z, DWORD stencil);
 static HRESULT STDMETHODCALLTYPE DV_SetTransform(GDEV9 *This, D3DTRANSFORMSTATETYPE state, const D3DMATRIX *matrix)
 { return This->real->lpVtbl->SetTransform(This->real, state, matrix); }
 static HRESULT STDMETHODCALLTYPE DV_GetTransform(GDEV9 *This, D3DTRANSFORMSTATETYPE State, D3DMATRIX* pMatrix)

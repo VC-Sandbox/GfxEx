@@ -11,7 +11,9 @@ OVERRIDE = {
                          'CreateVertexShader', 'CreatePixelShader', 'SetPixelShader', 'SetPixelShaderConstantF',
                          'CreateTexture', 'SetTexture', 'GetTexture', 'SetSamplerState', 'GetSamplerState', 'Reset',
                          'DrawPrimitive', 'DrawIndexedPrimitive', 'DrawPrimitiveUP', 'DrawIndexedPrimitiveUP',
-                         'DrawRectPatch', 'DrawTriPatch', 'ValidateDevice', 'ProcessVertices', 'SetVertexShader', 'GetVertexShader',
+                         'DrawRectPatch', 'DrawTriPatch', 'ValidateDevice', 'ProcessVertices',
+                         'Present', 'BeginScene', 'EndScene', 'Clear', 'StretchRect', 'GetRenderTargetData',
+                         'UpdateSurface', 'UpdateTexture', 'CreateAdditionalSwapChain', 'GetSwapChain', 'TestCooperativeLevel', 'SetVertexShader', 'GetVertexShader',
                          'GetPixelShaderConstantF', 'CreateStateBlock', 'BeginStateBlock', 'EndStateBlock'},
 }
 PREFIX = {'IDirect3D9': 'D9', 'IDirect3DDevice9': 'DV'}
