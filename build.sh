@@ -9,9 +9,14 @@ $CC -O3 -march=pentium-m -mfpmath=sse -Wall -Wno-format -Wno-cast-function-type 
 # Direct3D 9 layer (d3d9/): forwarders generated from MinGW's d3d9.h
 H=$(echo '#include <d3d9.h>' | $CC -x c -E -M - | tr ' \\' '\n\n' | grep -m1 '/d3d9.h$')
 python3 d3d9/gen_fwd.py "$H" > d3d9/d3d9_fwd.h
+# ps_1_4 translations assembled here (checked against D3DX's own output in d3d9/tools/ps14_d3dx_ref.txt, when present)
+REF=d3d9/tools/ps14_d3dx_ref.txt; [ -f $REF ] || REF=
+python3 d3d9/gen_ps14.py d3d9/gecko_ps14.h $REF > d3d9/gecko_ps14_bin.h
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -shared -nostartfiles -Wl,-e,_DllMain@12 \
     -Wl,--kill-at -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat \
     -Wl,--enable-reloc-section -static-libgcc -o build/gfxd3d9.dll d3d9/gfxd3d9.c d3d9/gfxd3d9.def -luuid -luser32 -ladvapi32 -lkernel32
+$CC -O2 -march=i586 -Wall -Wno-format -mwindows -Wl,--subsystem,windows:4.0 -o build/GFXSETUP.EXE d3d9/gfxsetup.c -luser32 -ladvapi32
+$CC -O2 -march=i586 -Wall -Wno-format -mwindows -o build/ASMDUMP.EXE d3d9/tools/asmdump.c
 $CC -O2 -march=i586 -Wall -o build/SHDIS.EXE d3d9/tools/shdis.c
 $CC -O2 -march=i586 -Wall -Wno-format -o build/PS14TEST.EXE d3d9/tools/ps14test.c -luser32
 $CC -O2 -march=i586 -Wall -Wno-format -o build/YUVTEST.EXE d3d9/tools/yuvtest.c -luser32

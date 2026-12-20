@@ -5,11 +5,11 @@ Graphics layers for old graphics cards on Windows 98. They give modern programs 
 drivers stop short of them, by translating to what the card really has. GfxEx was called GL-Ex until 2026-12-19,
 when the Direct3D 9 layer joined the OpenGL one.
 
-**Status: design and measurements. No layer code yet.**
+**Status: the Direct3D 9 layer works (Mypal 78 on a Mobility Radeon 9000, Windows 98 SE). The OpenGL layer is a design.**
 
 | Component | For | Status |
 |---|---|---|
-| [`d3d9/`](d3d9/) - Direct3D 9 layer | browsers: Mypal 78's Direct3D 9 compositor (video and page compositing on the GPU) | first; stage 1 next |
+| [`d3d9/`](d3d9/) - Direct3D 9 layer | browsers: Mypal 78's Direct3D 9 compositor (video and page compositing on the GPU) | works; first release |
 | [`opengl/`](opengl/) - OpenGL 2.0 layer | games (Minecraft 1.16.5 first), later browsers' OpenGL compositors | second |
 
 ## Why
@@ -51,9 +51,19 @@ path, and forwards everything it does not change. It replaces nothing in the sys
 On Windows 98 + KernelEx-NG a registry value names the layer; modern (NT-built) programs that load the system DLL by
 name then get the layer, Windows 98 programs and programs that ship their own copy do not:
 - OpenGL: `HKLM\Software\KernelEx\KexNG` `OpenGLLayer` = full path (KernelEx-NG build 208 and later);
-- Direct3D 9: the same kind of setting, to be added to KernelEx-NG with stage 1.
+- Direct3D 9: `HKLM\Software\KernelEx\KexNG` `D3D9Layer` = full path (the first KernelEx-NG release after build 209).
 
 Users switch a program's GPU features on with that program's own settings; GfxEx never changes them.
+
+## Install (Direct3D 9 layer, Windows 98 / ME)
+
+1. Install DirectX 9.0c and a KernelEx-NG build that has the `D3D9Layer` setting.
+2. Put `gfxd3d9.dll` and `GFXSETUP.EXE` in one folder and run `GFXSETUP.EXE`. It copies the layer to
+   `Program Files\GfxEx`, sets `D3D9Layer`, and lists `mypal.exe` in `HKLM\Software\GfxEx\D3D9` `Programs`.
+3. In Mypal 78 the Direct3D 9 compositor is on by default; `about:support` shows "Direct3D 9" under Compositing.
+
+`GFXSETUP.EXE /u` removes it (`/q`: no questions). The layer changes nothing for programs that are not listed, and
+nothing for Windows 98 programs. It needs no D3DX: its ps_1_4 shaders are assembled at build time.
 
 ## Requirements
 
