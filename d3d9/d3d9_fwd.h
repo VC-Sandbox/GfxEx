@@ -18,8 +18,7 @@ static HRESULT STDMETHODCALLTYPE D9_GetAdapterDisplayMode(GD3D9 *This, UINT Adap
 { return This->real->lpVtbl->GetAdapterDisplayMode(This->real, Adapter, pMode); }
 static HRESULT STDMETHODCALLTYPE D9_CheckDeviceType(GD3D9 *This, UINT iAdapter, D3DDEVTYPE DevType, D3DFORMAT DisplayFormat, D3DFORMAT BackBufferFormat, WINBOOL bWindowed)
 { return This->real->lpVtbl->CheckDeviceType(This->real, iAdapter, DevType, DisplayFormat, BackBufferFormat, bWindowed); }
-static HRESULT STDMETHODCALLTYPE D9_CheckDeviceFormat(GD3D9 *This, UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat, DWORD Usage, D3DRESOURCETYPE RType, D3DFORMAT CheckFormat)
-{ return This->real->lpVtbl->CheckDeviceFormat(This->real, Adapter, DeviceType, AdapterFormat, Usage, RType, CheckFormat); }
+static HRESULT STDMETHODCALLTYPE D9_CheckDeviceFormat(GD3D9 *This, UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat, DWORD Usage, D3DRESOURCETYPE RType, D3DFORMAT CheckFormat);
 static HRESULT STDMETHODCALLTYPE D9_CheckDeviceMultiSampleType(GD3D9 *This, UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT SurfaceFormat, WINBOOL Windowed, D3DMULTISAMPLE_TYPE MultiSampleType, DWORD* pQualityLevels)
 { return This->real->lpVtbl->CheckDeviceMultiSampleType(This->real, Adapter, DeviceType, SurfaceFormat, Windowed, MultiSampleType, pQualityLevels); }
 static HRESULT STDMETHODCALLTYPE D9_CheckDepthStencilMatch(GD3D9 *This, UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat, D3DFORMAT RenderTargetFormat, D3DFORMAT DepthStencilFormat)
@@ -92,8 +91,7 @@ static void STDMETHODCALLTYPE DV_SetGammaRamp(GDEV9 *This, UINT swapchain_idx, D
 { return This->real->lpVtbl->SetGammaRamp(This->real, swapchain_idx, flags, ramp); }
 static void STDMETHODCALLTYPE DV_GetGammaRamp(GDEV9 *This, UINT iSwapChain, D3DGAMMARAMP* pRamp)
 { return This->real->lpVtbl->GetGammaRamp(This->real, iSwapChain, pRamp); }
-static HRESULT STDMETHODCALLTYPE DV_CreateTexture(GDEV9 *This, UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle)
-{ return This->real->lpVtbl->CreateTexture(This->real, Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle); }
+static HRESULT STDMETHODCALLTYPE DV_CreateTexture(GDEV9 *This, UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle);
 static HRESULT STDMETHODCALLTYPE DV_CreateVolumeTexture(GDEV9 *This, UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture9** ppVolumeTexture, HANDLE* pSharedHandle)
 { return This->real->lpVtbl->CreateVolumeTexture(This->real, Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle); }
 static HRESULT STDMETHODCALLTYPE DV_CreateCubeTexture(GDEV9 *This, UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle)
@@ -176,8 +174,7 @@ static HRESULT STDMETHODCALLTYPE DV_GetClipStatus(GDEV9 *This, D3DCLIPSTATUS9* p
 { return This->real->lpVtbl->GetClipStatus(This->real, pClipStatus); }
 static HRESULT STDMETHODCALLTYPE DV_GetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9** ppTexture)
 { return This->real->lpVtbl->GetTexture(This->real, Stage, ppTexture); }
-static HRESULT STDMETHODCALLTYPE DV_SetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9* pTexture)
-{ return This->real->lpVtbl->SetTexture(This->real, Stage, pTexture); }
+static HRESULT STDMETHODCALLTYPE DV_SetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9* pTexture);
 static HRESULT STDMETHODCALLTYPE DV_GetTextureStageState(GDEV9 *This, DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD* pValue)
 { return This->real->lpVtbl->GetTextureStageState(This->real, Stage, Type, pValue); }
 static HRESULT STDMETHODCALLTYPE DV_SetTextureStageState(GDEV9 *This, DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value)
@@ -258,12 +255,10 @@ static HRESULT STDMETHODCALLTYPE DV_SetIndices(GDEV9 *This, IDirect3DIndexBuffer
 static HRESULT STDMETHODCALLTYPE DV_GetIndices(GDEV9 *This, IDirect3DIndexBuffer9** ppIndexData)
 { return This->real->lpVtbl->GetIndices(This->real, ppIndexData); }
 static HRESULT STDMETHODCALLTYPE DV_CreatePixelShader(GDEV9 *This, const DWORD *byte_code, IDirect3DPixelShader9 **shader);
-static HRESULT STDMETHODCALLTYPE DV_SetPixelShader(GDEV9 *This, IDirect3DPixelShader9* pShader)
-{ return This->real->lpVtbl->SetPixelShader(This->real, pShader); }
+static HRESULT STDMETHODCALLTYPE DV_SetPixelShader(GDEV9 *This, IDirect3DPixelShader9* pShader);
 static HRESULT STDMETHODCALLTYPE DV_GetPixelShader(GDEV9 *This, IDirect3DPixelShader9** ppShader)
 { return This->real->lpVtbl->GetPixelShader(This->real, ppShader); }
-static HRESULT STDMETHODCALLTYPE DV_SetPixelShaderConstantF(GDEV9 *This, UINT reg_idx, const float *data, UINT count)
-{ return This->real->lpVtbl->SetPixelShaderConstantF(This->real, reg_idx, data, count); }
+static HRESULT STDMETHODCALLTYPE DV_SetPixelShaderConstantF(GDEV9 *This, UINT reg_idx, const float *data, UINT count);
 static HRESULT STDMETHODCALLTYPE DV_GetPixelShaderConstantF(GDEV9 *This, UINT StartRegister, float* pConstantData, UINT Vector4fCount)
 { return This->real->lpVtbl->GetPixelShaderConstantF(This->real, StartRegister, pConstantData, Vector4fCount); }
 static HRESULT STDMETHODCALLTYPE DV_SetPixelShaderConstantI(GDEV9 *This, UINT reg_idx, const int *data, UINT count)

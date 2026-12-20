@@ -6,9 +6,10 @@ gfxd3d9.c writes them (the generated vtable refers to them by the same names).""
 import re, sys
 
 OVERRIDE = {
-    'IDirect3D9': {'QueryInterface', 'AddRef', 'Release', 'GetDeviceCaps', 'CreateDevice'},
+    'IDirect3D9': {'QueryInterface', 'AddRef', 'Release', 'GetDeviceCaps', 'CreateDevice', 'CheckDeviceFormat'},
     'IDirect3DDevice9': {'QueryInterface', 'AddRef', 'Release', 'GetDirect3D', 'GetDeviceCaps',
-                         'CreateVertexShader', 'CreatePixelShader'},
+                         'CreateVertexShader', 'CreatePixelShader', 'SetPixelShader', 'SetPixelShaderConstantF',
+                         'CreateTexture', 'SetTexture'},
 }
 PREFIX = {'IDirect3D9': 'D9', 'IDirect3DDevice9': 'DV'}
 WRAP = {'IDirect3D9': 'GD3D9', 'IDirect3DDevice9': 'GDEV9'}

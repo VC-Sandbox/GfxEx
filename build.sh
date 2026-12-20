@@ -13,4 +13,5 @@ $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -shared -nostartfi
     -Wl,--kill-at -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat \
     -Wl,--enable-reloc-section -o build/gfxd3d9.dll d3d9/gfxd3d9.c d3d9/gfxd3d9.def -luuid -luser32 -lkernel32
 $CC -O2 -march=i586 -Wall -o build/SHDIS.EXE d3d9/tools/shdis.c
+$CC -O2 -march=i586 -Wall -Wno-format -o build/PS14TEST.EXE d3d9/tools/ps14test.c -luser32
 echo "build/GLCAPS.EXE build/D3D9CAPS.EXE build/GLBENCH.EXE build/gfxd3d9.dll build/SHDIS.EXE"
