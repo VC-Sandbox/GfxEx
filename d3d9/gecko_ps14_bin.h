@@ -56,5 +56,6 @@ static const unsigned long *const GECKO_PS14_BIN[12][16] = {
     { PS14_10_0, PS14_10_1, PS14_10_2, PS14_10_3, PS14_10_4, PS14_10_5, PS14_10_6, PS14_10_7, PS14_10_8, PS14_10_9, PS14_10_10, PS14_10_11, PS14_10_12, PS14_10_13, PS14_10_14, PS14_10_15 },
     { PS14_11_0, PS14_11_1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 };
+typedef char gecko_ps14_bin_rows[(sizeof(GECKO_PS14_BIN) / sizeof(GECKO_PS14_BIN[0]) == GECKO_PS14_COUNT) ? 1 : -1];
 
 #endif

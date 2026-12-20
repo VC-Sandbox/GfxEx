@@ -4,3 +4,4 @@
 *.DLL
 *.o
 build/
+__pycache__/

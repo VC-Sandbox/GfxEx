@@ -50,6 +50,15 @@ static int get_sz(const char *path, const char *name, char *out, DWORD cb)
     return 1;
 }
 
+static int value_exists(const char *path, const char *name)
+{
+    HKEY k; LONG r;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) return 0;
+    r = RegQueryValueExA(k, name, NULL, NULL, NULL, NULL);
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS || r == ERROR_MORE_DATA;
+}
+
 static int set_sz(const char *path, const char *name, const char *val)
 {
     HKEY k; LONG r;
@@ -79,9 +88,10 @@ static int listed(const char *list, const char *name)
 {
     const char *p = list; int n = lstrlenA(name);
     while (*p) {
-        const char *e = p; while (*e && *e != ';') e++;
+        const char *e = p, *t; while (*e && *e != ';' && *e != ',') e++;      /* the layer's separators */
         while (p < e && *p == ' ') p++;
-        if (e - p == n && CompareStringA(0x409, NORM_IGNORECASE, p, n, name, n) == CSTR_EQUAL) return 1;
+        for (t = e; t > p && t[-1] == ' '; t--) ;
+        if (t - p == n && CompareStringA(0x409, NORM_IGNORECASE, p, n, name, n) == CSTR_EQUAL) return 1;
         p = *e ? e + 1 : e;
     }
     return 0;
@@ -106,19 +116,23 @@ static int install(void)
         say("KernelEx-NG is not installed. Install KernelEx-NG first, then run this setup again.", MB_OK | MB_ICONSTOP);
         return 4;
     }
-    if (!GetModuleFileNameA(NULL, src, MAX_PATH - 16)) return 5;
+    if (!GetModuleFileNameA(NULL, src, MAX_PATH - 16)) { say("Could not find GFXSETUP.EXE's own folder.", MB_OK | MB_ICONSTOP); return 5; }
     for (p = src; *p; p++) if (*p == '\\') s = p;
-    if (!s) return 5;
+    if (!s) { say("Could not find GFXSETUP.EXE's own folder.", MB_OK | MB_ICONSTOP); return 5; }
     lstrcpyA(s + 1, "gfxd3d9.dll");
     if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) {
         wsprintfA(msg, "gfxd3d9.dll was not found next to GFXSETUP.EXE:\n%s", src);
         say(msg, MB_OK | MB_ICONSTOP); return 6;
     }
-    if (!target_dir(dir)) return 7;
+    if (!target_dir(dir)) { say("Could not find the Program Files folder.", MB_OK | MB_ICONSTOP); return 7; }
     wsprintfA(dst, "%s\\gfxd3d9.dll", dir);
 
     lstrcpyA(prog, "");
-    get_sz(GFXKEY, "Programs", prog, sizeof(prog));
+    if (!get_sz(GFXKEY, "Programs", prog, sizeof(prog)) && value_exists(GFXKEY, "Programs")) {
+        say("HKLM\\Software\\GfxEx\\D3D9 \"Programs\" is not a text value of under 1024 characters.\n"
+            "Nothing was changed; fix or delete that value and run this setup again.", MB_OK | MB_ICONSTOP);
+        return 10;
+    }
     for (i = 0; i < (int)(sizeof(DEFAULT_PROGRAMS) / sizeof(DEFAULT_PROGRAMS[0])); i++)
         if (!listed(prog, DEFAULT_PROGRAMS[i]) && lstrlenA(prog) + lstrlenA(DEFAULT_PROGRAMS[i]) + 2 < (int)sizeof(prog)) {
             if (prog[0] && prog[lstrlenA(prog) - 1] != ';') lstrcatA(prog, ";");
@@ -135,10 +149,12 @@ static int install(void)
     if (say(msg, MB_YESNO | MB_ICONQUESTION) != IDYES) return 1;
 
     CreateDirectoryA(dir, NULL);
+    SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);                     /* a copy from a CD is read-only */
     if (!same_path(src, dst) && !CopyFileA(src, dst, FALSE)) {
         wsprintfA(msg, "Could not copy gfxd3d9.dll to\n%s\n(error %lu). Is a program using it? Close it and try again.", dst, GetLastError());
         say(msg, MB_OK | MB_ICONSTOP); return 8;
     }
+    SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
     if (!set_sz(GFXKEY, "Programs", prog) || !set_sz(KEXKEY, "D3D9Layer", dst)) {
         say("Could not write the registry settings.", MB_OK | MB_ICONSTOP); return 9;
     }
@@ -151,7 +167,7 @@ static int install(void)
 static int uninstall(void)
 {
     char dir[MAX_PATH], dst[MAX_PATH], cur[MAX_PATH], msg[600]; HKEY k; int left = 0;
-    if (!target_dir(dir)) return 7;
+    if (!target_dir(dir)) { say("Could not find the Program Files folder.", MB_OK | MB_ICONSTOP); return 7; }
     wsprintfA(dst, "%s\\gfxd3d9.dll", dir);
     if (say("Remove the GfxEx Direct3D 9 layer?", MB_YESNO | MB_ICONQUESTION) != IDYES) return 1;
     if (get_sz(KEXKEY, "D3D9Layer", cur, sizeof(cur)) && same_path(cur, dst) &&
@@ -164,7 +180,10 @@ static int uninstall(void)
         RegCloseKey(k);
         if (r == ERROR_NO_MORE_ITEMS) RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\GfxEx");
     }
-    if (GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES && !DeleteFileA(dst)) left = 1;
+    if (GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES) {
+        SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
+        if (!DeleteFileA(dst)) left = 1;
+    }
     {   char log[MAX_PATH]; wsprintfA(log, "%s\\GFXEX_D3D9.LOG", dir); DeleteFileA(log); }
     RemoveDirectoryA(dir);                                              /* only when empty */
     if (left) wsprintfA(msg, "Removed. Programs no longer load the layer.\n\n%s is still in use; delete it after a restart.", dst);
@@ -175,11 +194,19 @@ static int uninstall(void)
 
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
 {
-    int u = 0; const char *p;
-    for (p = cmd ? cmd : ""; *p; p++)
-        if (*p == '/' || *p == '-') {
+    int u = 0, bad = 0; const char *p;
+    for (p = cmd ? cmd : ""; *p; p++) {
+        if (*p == ' ' || *p == '\t') continue;
+        if ((*p == '/' || *p == '-') && p[1] && (!p[2] || p[2] == ' ' || p[2] == '\t')) {
             char c = p[1] | 0x20;
-            if (c == 'u') u = 1; else if (c == 'q') g_quiet = 1;
-        }
+            if (c == 'u') u = 1; else if (c == 'q') g_quiet = 1; else bad = 1;
+            p++;
+        } else { bad = 1; while (p[1] && p[1] != ' ') p++; }
+    }
+    if (bad) {
+        MessageBoxA(NULL, "GFXSETUP.EXE      install the layer\nGFXSETUP.EXE /u   remove it\n/q   no questions or messages",
+                    TITLE, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return 2;
+    }
     return u ? uninstall() : install();
 }
