@@ -1,6 +1,6 @@
 # GfxEx
 
-Graphics layers for old graphics cards on Windows 98. They give modern programs the GPU features they ask for
+Graphics layers for old graphics cards, on any Windows version from 98 on. They give modern programs the GPU features they ask for
 (shader model 2.0 in Direct3D 9, OpenGL 2.0 with GLSL and framebuffer objects) on DirectX 8-class cards whose
 drivers stop short of them, by translating to what the card really has. GfxEx was called GL-Ex until 2026-12-19,
 when the Direct3D 9 layer joined the OpenGL one.
@@ -46,29 +46,41 @@ compiler, no framebuffer emulation: Direct3D render targets work on this card).
 
 ## How it plugs in
 
-Each layer is a DLL with its own module name. It loads the system DLL (`d3d9.dll` / `opengl32.dll`) itself, by full
-path, and forwards everything it does not change. It replaces nothing in the system folder and patches no program.
-On Windows 98 + KernelEx-NG a registry value names the layer; modern (NT-built) programs that load the system DLL by
-name then get the layer, Windows 98 programs and programs that ship their own copy do not:
-- OpenGL: `HKLM\Software\KernelEx\KexNG` `OpenGLLayer` = full path (KernelEx-NG build 208 and later);
-- Direct3D 9: `HKLM\Software\KernelEx\KexNG` `D3D9Layer` = full path (the first KernelEx-NG release after build 209).
+The Direct3D 9 layer is installed as `d3d9.dll` in the folder of the program that should get it. Windows loads a DLL
+from a program's own folder before the system folder, and `d3d9.dll` is not one of the "known DLLs" Windows always
+takes from the system folder, so this works the same way on Windows 98 / ME, 2000, XP and Vista to 11, with any GPU
+and without KernelEx (32-bit programs, also on 64-bit Windows). The layer loads the real `d3d9.dll` from the system
+folder by full path and forwards everything it does not change. It replaces nothing in the system folder and patches
+no program; other programs are not affected at all.
+
+What it changes, and only for programs listed in `HKLM\Software\GfxEx\D3D9` `Programs`: on a GPU with pixel
+shader 1.4 but not 2.0 (ATI's R200 family: Radeon 8500, 9000, 9100, 9200, 9250 and their Mobility versions) it reports
+shader model 2.0 and runs the program's shaders as ps_1_4 versions. On every other GPU - shader model 2.0 and up, or
+below 1.4 such as GeForce 3/4 - it passes everything through unchanged, so programs keep their own fallbacks.
+
+Test builds before the first release were loaded through a KernelEx-NG registry value instead
+(`HKLM\Software\KernelEx\KexNG` `D3D9Layer`); GFXSETUP removes such an install. The OpenGL layer is still planned
+around KernelEx-NG's `OpenGLLayer` value (build 208 and later).
 
 Users switch a program's GPU features on with that program's own settings; GfxEx never changes them.
 
-## Install (Direct3D 9 layer, Windows 98 / ME)
+## Install (Direct3D 9 layer)
 
-1. Install DirectX 9.0c and a KernelEx-NG build that has the `D3D9Layer` setting.
-2. Put `gfxd3d9.dll` and `GFXSETUP.EXE` in one folder and run `GFXSETUP.EXE`. It copies the layer to
-   `Program Files\GfxEx`, sets `D3D9Layer`, and lists `mypal.exe` in `HKLM\Software\GfxEx\D3D9` `Programs`.
+1. Install DirectX 9.0c (on Windows 98 / ME the December 2006 redistributable is the last one).
+2. Put `gfxd3d9.dll` and `GFXSETUP.EXE` in one folder and run `GFXSETUP.EXE`. Pick the program, for example
+   `mypal.exe`. It copies the layer into that program's folder as `d3d9.dll` and lists the exe name in
+   `HKLM\Software\GfxEx\D3D9` `Programs`. On Vista and later it asks for administrator rights.
 3. In Mypal 78 the Direct3D 9 compositor is on by default; `about:support` shows "Direct3D 9" under Compositing.
 
-`GFXSETUP.EXE /u` removes it (`/q`: no questions). The layer changes nothing for programs that are not listed, and
-nothing for Windows 98 programs. It needs no D3DX: its ps_1_4 shaders are assembled at build time.
+Command line: `GFXSETUP.EXE [program.exe]` installs, `GFXSETUP.EXE /u [program.exe]` removes, `/q` asks nothing (the
+program must then be given). Setup refuses a folder whose `d3d9.dll` is not the GfxEx layer. The layer needs no D3DX:
+its ps_1_4 shaders are assembled at build time. Without setup: copy `gfxd3d9.dll` to the program's folder, rename it
+`d3d9.dll` and add the exe name to `Programs`.
 
 ## Requirements
 
-- Direct3D 9 layer: DirectX 9.0c on Windows 98 (the December 2006 redistributable is the last one for Windows 98;
-  it installs completely under KernelEx-NG build 209 and later).
+- Direct3D 9 layer: DirectX 9.0c. Windows 98 / ME, 2000, XP or later; 32-bit programs. Mypal 78 itself needs
+  KernelEx-NG on Windows 98 / ME (the layer does not). The shader translations cover Mypal 78's compositor.
 - OpenGL layer: the card's own OpenGL driver (ICD).
 
 ## Tools

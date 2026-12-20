@@ -1,7 +1,9 @@
 # GfxEx - Direct3D 9 layer
 
 A `d3d9.dll` stand-in for DirectX 8-class cards (first target: Mobility Radeon 9000, Windows 98 SE, DirectX 9.0c).
-It forwards to the system `d3d9.dll` and closes the one gap Mypal 78's Direct3D 9 compositor hits:
+`GFXSETUP.EXE` installs it as `d3d9.dll` in a program's own folder, which works on every Windows version from 98 on
+(see the [main README](../README.md#how-it-plugs-in)). It forwards to the system `d3d9.dll` and, for listed programs
+on pixel-shader-1.4 hardware only, closes the one gap Mypal 78's Direct3D 9 compositor hits:
 
 1. reports vertex/pixel shader 2.0 in `GetDeviceCaps`;
 2. creates devices with software vertex processing, so vs_2_0 runs in the DirectX runtime on the CPU (the compositor
@@ -68,7 +70,8 @@ What the card needed besides the translation:
 The translations cover one shader set (Gecko's compositor in Mypal 78), so raising the caps for any other program
 would make it pick shaders that cannot run. The layer therefore changes behaviour only for the programs named in
 `HKLM\Software\GfxEx\D3D9` "Programs" (exe names separated by `;`, e.g. `mypal.exe`). Every other process loading
-it gets the real d3d9.dll unchanged, without a log. For listed programs on hardware without pixel shader 2.0:
+it gets the real d3d9.dll unchanged, without a log. For listed programs on hardware with pixel shader 1.4 but not 2.0
+(ATI R200 family; every other GPU gets pure forwarding):
 
 - caps report shader 2.0, A8 textures become L8;
 - vertex processing is forced to software only when the hardware lacks vertex shader 2.0;

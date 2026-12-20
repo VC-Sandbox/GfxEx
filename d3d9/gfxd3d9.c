@@ -1,10 +1,12 @@
 /*
  * gfxd3d9.c - GfxEx Direct3D 9 layer.
  *
- * A d3d9.dll stand-in with its own module name (gfxd3d9.dll). On Windows 98 + KernelEx-NG it is loaded instead of
- * SYSTEM\d3d9.dll when HKLM\Software\KernelEx\KexNG "D3D9Layer" names it (modern programs only). It loads the real
- * SYSTEM\D3D9.DLL itself and forwards everything. For a listed program (below) on hardware without pixel shader 2.0
- * (a Radeon 9000: VS 1.1 / PS 1.4) it also:
+ * A d3d9.dll stand-in, installed as d3d9.dll in a program's own folder (GFXSETUP.EXE does that): Windows looks in the
+ * program's folder first and d3d9.dll is no KnownDLL, so this works the same on Windows 98 / ME, 2000, XP and Vista to
+ * 11 (32-bit programs; also on 64-bit Windows), with any GPU and without KernelEx. (KernelEx-NG's optional
+ * KexNG "D3D9Layer" value can load it under its own name gfxd3d9.dll too.) It loads the real <system>\D3D9.DLL by
+ * full path and forwards everything. For a listed program (below) on hardware with pixel shader 1.4 but not 2.0
+ * (ATI R200 family, e.g. a Mobility Radeon 9000: VS 1.1 / PS 1.4) it also:
  *   - reports vertex and pixel shader 2.0 (Mypal 78's Direct3D 9 compositor requires both) and A8 textures (made L8);
  *   - creates the device with software vertex processing when the hardware lacks vertex shader 2.0;
  *   - runs the ps_2_0 shaders of Gecko's compositor as ps_1_4 versions (gecko_ps14.h, matched by bytecode hash),
@@ -15,7 +17,9 @@
  * The layer changes behaviour only for the programs listed in HKLM\Software\GfxEx\D3D9 "Programs" (exe names,
  * separated by ';'): its translations cover one known shader set, so for any other program raised caps would make it
  * choose shaders that cannot run. Every other process gets the real d3d9.dll unchanged (pure forwarding).
- * Log: GFXEX_D3D9.LOG next to this DLL. Imports: KERNEL32, USER32 (wvsprintfA), ADVAPI32 (registry) only.
+ * On every other GPU (shader model 2.0 and up, or below ps_1_4) all programs get the real d3d9.dll unchanged.
+ * Log: GFXEX_D3D9.LOG next to this DLL (in %TEMP% when that folder is not writable).
+ * Imports: KERNEL32, USER32 (wvsprintfA), ADVAPI32 (registry) only.
  */
 #define COBJMACROS
 #define CINTERFACE
@@ -57,7 +61,7 @@ typedef struct GDEV9 {
     IDirect3DBaseTexture9 *ltex[NSTAGE];        /* the program's textures (one reference held each) */
     IDirect3DBaseTexture9 *ptex[NSTAGE];        /* on the hardware stages (referenced by the real device) */
     DWORD lsamp[NSTAGE][NSAMP], psamp[NSTAGE][NSAMP];
-    int xlate;                      /* 1 = translate (listed program on hardware without pixel shader 2.0) */
+    int xlate;                      /* 1 = translate (listed program on ps_1_4 hardware without pixel shader 2.0) */
     int recording;                  /* between BeginStateBlock and EndStateBlock: Set* go to the real device as is */
     struct { IDirect3DVertexShader9 *vs, *twin; } vmap[NVSMAP]; int nvmap;   /* vertex shaders and their remapped twins */
     IDirect3DVertexShader9 *cur_vs; /* the program's bound vertex shader (one reference held) */
@@ -96,7 +100,13 @@ static void log_open(void)
     if (!s) return;
     lstrcpyA(s + 1, "GFXEX_D3D9.LOG");
     g_log = CreateFileA(p, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
-    if (g_log == INVALID_HANDLE_VALUE) return;
+    if (g_log == INVALID_HANDLE_VALUE) {         /* program folder not writable (Program Files on Vista+): %TEMP% */
+        DWORD n = GetTempPathA(MAX_PATH - 20, p);
+        if (!n || n >= MAX_PATH - 20) return;
+        lstrcatA(p, "GFXEX_D3D9.LOG");
+        g_log = CreateFileA(p, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
+        if (g_log == INVALID_HANDLE_VALUE) return;
+    }
     SetFilePointer(g_log, 0, NULL, FILE_END);
     GetLocalTime(&t); GetModuleFileNameA(NULL, exe, MAX_PATH);
     lprintf("\r\n##### GfxEx d3d9 (listed in GfxEx\\D3D9 Programs), process %08lx %04d-%02d-%02d %02d:%02d:%02d  %s\r\n",
@@ -203,10 +213,20 @@ static void st_present_mark(void)      /* after each present: gap statistics, an
     LeaveCriticalSection(&g_scs);
 }
 /* ------------------------------------------------------------------ caps */
+/* hardware whose pixel shaders the layer can stand in for: ps_1_4 but not 2.0 (ATI R200 family: Radeon 8500-9250,
+   Mobility 9000/9200). Any other GPU - shader model 2.0 and up, or below 1.4 (GeForce 3/4 Ti, no shaders) - is
+   passed through unchanged, so programs keep their own fallbacks there. */
+static int ps14_class(DWORD ps) { ps &= 0xFFFF; return ps >= 0x0104 && ps < 0x0200; }
 static void patch_caps(D3DCAPS9 *c, const char *who)
 {
     DWORD vs = c->VertexShaderVersion, ps = c->PixelShaderVersion;
     if (c->DeviceType != D3DDEVTYPE_HAL) return;
+    if (!ps14_class(ps)) {             /* shader model 2.0+ or below 1.4: caps unchanged */
+        static LONG once0; if (!InterlockedExchange(&once0, 1))
+            lprintf("%s GetDeviceCaps: VS %04lx, PS %04lx - unchanged (%s)\r\n", who, vs & 0xFFFF, ps & 0xFFFF,
+                    (ps & 0xFFFF) >= 0x0200 ? "already 2.0 or higher" : "below ps_1_4: the program uses its own fallback");
+        return;
+    }
     if ((c->VertexShaderVersion & 0xFFFF) < 0x0200) {
         c->VertexShaderVersion = D3DVS_VERSION(2, 0);
         if (c->MaxVertexShaderConst < 256) c->MaxVertexShaderConst = 256;
@@ -214,7 +234,7 @@ static void patch_caps(D3DCAPS9 *c, const char *who)
         c->VS20Caps.NumTemps = 12; c->VS20Caps.StaticFlowControlDepth = 1;
         if (c->MaxVShaderInstructionsExecuted < 65535) c->MaxVShaderInstructionsExecuted = 65535;
     }
-    if ((c->PixelShaderVersion & 0xFFFF) < 0x0200) {
+    {
         c->PixelShaderVersion = D3DPS_VERSION(2, 0);
         c->PS20Caps.Caps = 0; c->PS20Caps.DynamicFlowControlDepth = 0; c->PS20Caps.NumTemps = 12;
         c->PS20Caps.StaticFlowControlDepth = 0; c->PS20Caps.NumInstructionSlots = 96;
@@ -223,7 +243,7 @@ static void patch_caps(D3DCAPS9 *c, const char *who)
     {   static LONG once; if (!InterlockedExchange(&once, 1))
         lprintf("%s GetDeviceCaps: VS %04lx -> %04lx, PS %04lx -> %04lx%s\r\n", who, vs & 0xFFFF,
                 c->VertexShaderVersion & 0xFFFF, ps & 0xFFFF, c->PixelShaderVersion & 0xFFFF,
-                (vs != c->VertexShaderVersion || ps != c->PixelShaderVersion) ? " (raised to 2.0)" : " (unchanged: already 2.0 or higher)"); }
+                " (raised to 2.0)"); }
 }
 
 /* ------------------------------------------------------------------ shader log */
@@ -326,12 +346,12 @@ static ULONG STDMETHODCALLTYPE D9_Release(GD3D9 *This)
     if (!r) { This->real->lpVtbl->Release(This->real); HeapFree(GetProcessHeap(), 0, This); }
     return (ULONG)r;
 }
-/* will a device on this adapter translate (listed program, hardware without pixel shader 2.0)? */
+/* will a device on this adapter translate (listed program, ps_1_4 hardware without pixel shader 2.0)? */
 static int adapter_xlate(IDirect3D9 *d, UINT Adapter, D3DDEVTYPE DeviceType)
 {
     D3DCAPS9 c;
     return g_active && DeviceType == D3DDEVTYPE_HAL && SUCCEEDED(d->lpVtbl->GetDeviceCaps(d, Adapter, DeviceType, &c)) &&
-           (c.PixelShaderVersion & 0xFFFF) < 0x0200;
+           ps14_class(c.PixelShaderVersion);
 }
 static HRESULT STDMETHODCALLTYPE D9_GetDeviceCaps(GD3D9 *This, UINT Adapter, D3DDEVTYPE DeviceType, D3DCAPS9 *pCaps)
 {
@@ -356,7 +376,7 @@ static HRESULT STDMETHODCALLTYPE D9_CreateDevice(GD3D9 *This, UINT Adapter, D3DD
     *ppReturnedDeviceInterface = NULL;
     {   D3DCAPS9 hc;   /* vs_2_0 on hardware without it: the runtime runs it on the CPU (software vertex processing) */
         swvp = g_active && DeviceType == D3DDEVTYPE_HAL && SUCCEEDED(This->real->lpVtbl->GetDeviceCaps(This->real, Adapter, DeviceType, &hc)) &&
-               (hc.VertexShaderVersion & 0xFFFF) < 0x0200; }
+               ps14_class(hc.PixelShaderVersion) && (hc.VertexShaderVersion & 0xFFFF) < 0x0200; }
     if (swvp && (fl & (D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING)))
         fl = (fl & ~(D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING)) | D3DCREATE_SOFTWARE_VERTEXPROCESSING;
     if (swvp || adapter_xlate(This->real, Adapter, DeviceType)) fl &= ~D3DCREATE_PUREDEVICE;   /* the layer reads state back */
@@ -373,7 +393,7 @@ static HRESULT STDMETHODCALLTYPE D9_CreateDevice(GD3D9 *This, UINT Adapter, D3DD
     w->lpVtbl = &DV_vtbl; w->real = d; w->ref = 1; w->d3d = This; InterlockedIncrement(&This->ref);
     InitializeCriticalSection(&w->cs);
     {   D3DCAPS9 c; if (SUCCEEDED(d->lpVtbl->GetDeviceCaps(d, &c))) w->real_ps = c.PixelShaderVersion & 0xFFFF; }
-    w->xlate = g_active && (w->real_ps & 0xFFFF) < 0x0200;
+    w->xlate = g_active && ps14_class(w->real_ps);
     {   D3DDISPLAYMODE dm;
         w->a8_ok = !w->xlate || (SUCCEEDED(This->real->lpVtbl->GetAdapterDisplayMode(This->real, Adapter, &dm)) &&
                    SUCCEEDED(This->real->lpVtbl->CheckDeviceFormat(This->real, Adapter, DeviceType, dm.Format, 0, D3DRTYPE_TEXTURE, D3DFMT_A8)));
@@ -1097,6 +1117,31 @@ void WINAPI D3DPERF_SetMarker(D3DCOLOR c, LPCWSTR n) { typedef void (WINAPI *T)(
 void WINAPI D3DPERF_SetOptions(DWORD o) { typedef void (WINAPI *T)(DWORD); T f = (T)(void *)real_proc("D3DPERF_SetOptions"); if (f) f(o); }
 void WINAPI D3DPERF_SetRegion(D3DCOLOR c, LPCWSTR n) { typedef void (WINAPI *T)(D3DCOLOR, LPCWSTR); T f = (T)(void *)real_proc("D3DPERF_SetRegion"); if (f) f(c, n); }
 void WINAPI DebugSetMute(void) { typedef void (WINAPI *T)(void); T f = (T)(void *)real_proc("DebugSetMute"); if (f) f(); }
+/* DebugSetLevel: its arguments are not documented, so it jumps to the real one with the caller's stack untouched */
+static void WINAPI dsl_none(void) { }
+void *gfx_dsl_target(void) __asm__("gfx_dsl_target");
+void *gfx_dsl_target(void) { FARPROC f = real_proc("DebugSetLevel"); return f ? (void *)f : (void *)dsl_none; }
+__attribute__((naked)) void WINAPI DebugSetLevel(void) { __asm__ volatile ("call gfx_dsl_target\n\tjmp *%eax"); }
+/* Windows Vista and later: forwarded unwrapped (no ps_1_4-only hardware has drivers there); where the real d3d9.dll
+   lacks one (Windows 98 / ME / 2000 / XP) the program gets the same failure it would get from that d3d9.dll. */
+HRESULT WINAPI Direct3DCreate9Ex(UINT sdk, IDirect3D9Ex **out)
+{
+    typedef HRESULT (WINAPI *T)(UINT, IDirect3D9Ex **); T f = (T)(void *)real_proc("Direct3DCreate9Ex");
+    if (f) return f(sdk, out);
+    if (out) *out = NULL;
+    return D3DERR_NOTAVAILABLE;
+}
+FWD(void *, Direct3DCreate9On12, (UINT sdk, void *ov, UINT n), (sdk, ov, n), NULL)
+HRESULT WINAPI Direct3DCreate9On12Ex(UINT sdk, void *ov, UINT n, void **out)
+{
+    typedef HRESULT (WINAPI *T)(UINT, void *, UINT, void **); T f = (T)(void *)real_proc("Direct3DCreate9On12Ex");
+    if (f) return f(sdk, ov, n, out);
+    if (out) *out = NULL;
+    return D3DERR_NOTAVAILABLE;
+}
+FWD(int, Direct3D9EnableMaximizedWindowedModeShim, (UINT e), (e), 0)
+void WINAPI PSGPError(void *pv, DWORD id, UINT x) { typedef void (WINAPI *T)(void *, DWORD, UINT); T f = (T)(void *)real_proc("PSGPError"); if (f) f(pv, id, x); }
+void WINAPI PSGPSampleTexture(void *pv, UINT st, void *a, UINT n, void *b) { typedef void (WINAPI *T)(void *, UINT, void *, UINT, void *); T f = (T)(void *)real_proc("PSGPSampleTexture"); if (f) f(pv, st, a, n, b); }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 {

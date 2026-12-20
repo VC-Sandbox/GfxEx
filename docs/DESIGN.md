@@ -50,8 +50,9 @@ Also measured: HAL device with hardware and with software vertex processing, A8R
 6 simultaneous textures, 8 blend stages, PixelShader1xMaxValue 8, MaxStreams 12; no Direct3DCreate9Ex (9x runtime).
 
 So the layer has one gap to close. Plan:
-1. A `d3d9.dll` wrapper (plugged in like `OpenGLLayer`, via a KernelEx-NG setting; Windows 98's real d3d9.dll stays in
-   SYSTEM) that forwards to the real runtime and reports VS/PS 2.0.
+1. A `d3d9.dll` wrapper (plugged in like `OpenGLLayer`, via a KernelEx-NG setting; Windows 98's real d3d9.dll stays
+   in SYSTEM) that forwards to the real runtime and reports VS/PS 2.0. Superseded at the first release: the layer is
+   installed as `d3d9.dll` in the program's own folder, which works on every Windows version (README).
 2. Vertex shaders: create the device with software vertex processing (the D3D9 runtime runs vs_2_0 on the CPU; the
    compositor draws a few quads per frame).
 3. Pixel shaders: Mypal's compositor ships a fixed set of precompiled ps_2_0 shaders (RGB/RGBA x opacity, YCbCr,

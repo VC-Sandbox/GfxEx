@@ -15,7 +15,8 @@ python3 d3d9/gen_ps14.py d3d9/gecko_ps14.h $REF > d3d9/gecko_ps14_bin.tmp && mv 
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -shared -nostartfiles -Wl,-e,_DllMain@12 \
     -Wl,--kill-at -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat \
     -Wl,--enable-reloc-section -static-libgcc -o build/gfxd3d9.dll d3d9/gfxd3d9.c d3d9/gfxd3d9.def -luuid -luser32 -ladvapi32 -lkernel32
-$CC -O2 -march=i586 -Wall -Wno-format -mwindows -Wl,--subsystem,windows:4.0 -o build/GFXSETUP.EXE d3d9/gfxsetup.c -luser32 -ladvapi32
+i686-w64-mingw32-windres -I d3d9 d3d9/gfxsetup.rc -O coff -o build/gfxsetup_res.o   # requireAdministrator on Vista+
+$CC -O2 -march=i586 -Wall -Wno-format -mwindows -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -o build/GFXSETUP.EXE d3d9/gfxsetup.c build/gfxsetup_res.o -lcomdlg32 -luser32 -ladvapi32
 $CC -O2 -march=i586 -Wall -Wno-format -mwindows -o build/ASMDUMP.EXE d3d9/tools/asmdump.c
 $CC -O2 -march=i586 -Wall -o build/SHDIS.EXE d3d9/tools/shdis.c
 $CC -O2 -march=i586 -Wall -Wno-format -o build/PS14TEST.EXE d3d9/tools/ps14test.c -luser32
