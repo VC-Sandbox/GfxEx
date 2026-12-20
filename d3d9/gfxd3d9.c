@@ -30,6 +30,8 @@ typedef struct GD3D9 { const IDirect3D9Vtbl *lpVtbl; IDirect3D9 *real; LONG ref;
 #define NVAR 16                     /* stand-in patterns of stages 0..3 */
 typedef struct { IDirect3DPixelShader9 *ps; unsigned flags; int entry; IDirect3DPixelShader9 *var[NVAR]; } PSMAP;
 #define NSUB 256                    /* textures created as L8 for A8 */
+#define NSTAGE 8                    /* texture stages the layer moves */
+#define NSAMP 14                    /* sampler state types 1..13 (D3DSAMP_ADDRESSU..D3DSAMP_DMAPOFFSET) */
 typedef struct GDEV9 {
     const IDirect3DDevice9Vtbl *lpVtbl; IDirect3DDevice9 *real; LONG ref; GD3D9 *d3d;
     DWORD real_ps;                  /* the hardware's pixel shader version (low word), from the real caps */
@@ -42,6 +44,13 @@ typedef struct GDEV9 {
     unsigned l8stages;              /* bit n: stage n holds a stand-in (stages 0..3) */
     PSMAP *curmap;                  /* map entry of the bound translated shader, or NULL */
     IDirect3DPixelShader9 *bound;   /* the variant last given to the real device */
+    /* texture stages 0..7 on ps_1_4 hardware (gecko_ps14.h "Texture stages"): the program's bindings and sampler
+     * states, and what the hardware stages hold; the program's are put on the hardware stages at each draw */
+    int stages_on;                  /* 1 = this device moves stages (hardware without shader 2.0) */
+    int dirty;                      /* program state or the bound shader changed since the last draw */
+    IDirect3DBaseTexture9 *ltex[NSTAGE];        /* the program's textures (one reference held each) */
+    IDirect3DBaseTexture9 *ptex[NSTAGE];        /* on the hardware stages (referenced by the real device) */
+    DWORD lsamp[NSTAGE][NSAMP], psamp[NSTAGE][NSAMP];
 } GDEV9;
 #include "gecko_ps14.h"
 
@@ -301,6 +310,12 @@ static HRESULT STDMETHODCALLTYPE D9_CreateDevice(GD3D9 *This, UINT Adapter, D3DD
         w->a8_ok = SUCCEEDED(This->real->lpVtbl->GetAdapterDisplayMode(This->real, Adapter, &dm)) &&
                    SUCCEEDED(This->real->lpVtbl->CheckDeviceFormat(This->real, Adapter, DeviceType, dm.Format, 0, D3DRTYPE_TEXTURE, D3DFMT_A8));
         if (!w->a8_ok) lputs("  device: no A8 textures - L8 stand-ins\r\n"); }
+    if ((w->real_ps & 0xFFFF) < 0x0200) {
+        int st, ty; w->stages_on = 1;
+        for (st = 0; st < NSTAGE; st++) for (ty = 1; ty < NSAMP; ty++) {
+            DWORD v = 0; d->lpVtbl->GetSamplerState(d, st, (D3DSAMPLERSTATETYPE)ty, &v); w->lsamp[st][ty] = w->psamp[st][ty] = v;
+        }
+    }
     lprintf("  device: real pixel shader version %04lx%s\r\n", w->real_ps, (w->real_ps & 0xFFFF) < 0x0200 ? " - ps_2_0 shaders get ps_1_4 versions" : "");
     *ppReturnedDeviceInterface = (IDirect3DDevice9 *)w;
     return hr;
@@ -321,6 +336,7 @@ static ULONG STDMETHODCALLTYPE DV_Release(GDEV9 *This)
         GD3D9 *d = This->d3d;
         int i, k;
         for (i = 0; i < This->nmap; i++) for (k = 1; k < NVAR; k++) if (This->map[i].var[k]) This->map[i].var[k]->lpVtbl->Release(This->map[i].var[k]);
+        for (i = 0; i < NSTAGE; i++) if (This->ltex[i]) This->ltex[i]->lpVtbl->Release(This->ltex[i]);
         This->real->lpVtbl->Release(This->real); DeleteCriticalSection(&This->cs); HeapFree(GetProcessHeap(), 0, This);
         if (d) D9_Release(d);
     }
@@ -338,10 +354,52 @@ static HRESULT STDMETHODCALLTYPE DV_GetDeviceCaps(GDEV9 *This, D3DCAPS9 *pCaps)
     if (SUCCEEDED(hr) && pCaps) patch_caps(pCaps, "IDirect3DDevice9");
     return hr;
 }
+/* vs_2_x token stream for the ps_1_4 translations (gecko_ps14.h "Texture stages"): the driver scales non-power-of-two
+ * texture coordinates per coordinate register, so every texture stage needs its own: the mask's oT1 becomes oT4, and
+ * every write to oT0 is repeated to oT1..oT3. Destination register type 6 = D3DSPR_TEXCRDOUT (vs_2_x output oTn).
+ * Returns a HeapAlloc'd copy, or NULL (then the program's own stream is used). */
+static DWORD *vs_remap(const DWORD *t, DWORD n)
+{
+    DWORD *o, i = 1, k = 1, len, extra = 0;
+    if (!n || ((t[0] >> 16) != 0xFFFE) || ((t[0] >> 8) & 0xFF) != 2) return NULL;
+    while (i < n - 1) {                                     /* count oT0 writes */
+        DWORD tok = t[i], op = tok & 0xFFFF;
+        if (op == 0xFFFE) { i += 1 + ((tok >> 16) & 0x7FFF); continue; }
+        len = (tok >> 24) & 0x0F;
+        if (len && op != 0x1F && op != 0x51 && op != 0x52 && op != 0x53 && i + 1 < n) {
+            DWORD d = t[i + 1], type = ((d >> 28) & 7) | ((d >> 8) & 0x18);
+            if (type == 6 && (d & 0x7FF) == 0) extra += 3 * (1 + len);
+        }
+        i += 1 + len;
+    }
+    if (!(o = (DWORD *)HeapAlloc(GetProcessHeap(), 0, (n + extra) * sizeof(DWORD)))) return NULL;
+    o[0] = t[0]; i = 1;
+    while (i < n - 1) {
+        DWORD tok = t[i], op = tok & 0xFFFF, c;
+        if (op == 0xFFFE) { len = (tok >> 16) & 0x7FFF; for (c = 0; c <= len; c++) o[k++] = t[i + c]; i += 1 + len; continue; }
+        len = (tok >> 24) & 0x0F;
+        for (c = 0; c <= len; c++) o[k++] = t[i + c];
+        if (len && op != 0x1F && op != 0x51 && op != 0x52 && op != 0x53) {
+            DWORD *d = &o[k - len], type = ((*d >> 28) & 7) | ((*d >> 8) & 0x18);
+            if (type == 6 && (*d & 0x7FF) == 1) *d = (*d & ~0x7FFu) | 4;            /* mask coordinates: oT1 -> oT4 */
+            else if (type == 6 && (*d & 0x7FF) == 0) {                                 /* oT0: also to oT1..oT3 */
+                DWORD rep, base = k - len - 1;
+                for (rep = 1; rep <= 3; rep++) { for (c = 0; c <= len; c++) o[k + c] = o[base + c]; o[k + 1] = (o[k + 1] & ~0x7FFu) | rep; k += len + 1; }
+            }
+        }
+        i += 1 + len;
+    }
+    o[k++] = 0x0000FFFF;
+    return o;
+}
 static HRESULT STDMETHODCALLTYPE DV_CreateVertexShader(GDEV9 *This, CONST DWORD *pFunction, IDirect3DVertexShader9 **ppShader)
 {
-    HRESULT hr = This->real->lpVtbl->CreateVertexShader(This->real, pFunction, ppShader);
+    HRESULT hr; DWORD *m = NULL, n = shader_len(pFunction);
+    if ((This->real_ps & 0xFFFF) < 0x0200 && n) m = vs_remap(pFunction, n);
+    hr = This->real->lpVtbl->CreateVertexShader(This->real, m ? m : pFunction, ppShader);
     log_shader("vertex shader", pFunction, hr);
+    if (m) { lprintf("  -> with texture coordinates per stage (oT0 copied to oT1..oT3, oT1 moved to oT4): hr %08lx\r\n", (DWORD)hr);
+             log_shader("vertex shader (remapped)", m, hr); HeapFree(GetProcessHeap(), 0, m); }
     return hr;
 }
 static PSMAP *ps_note(GDEV9 *This, IDirect3DPixelShader9 *ps, unsigned flags, int entry)
@@ -411,9 +469,122 @@ static HRESULT STDMETHODCALLTYPE DV_SetPixelShader(GDEV9 *This, IDirect3DPixelSh
     This->bound = pShader;
     if (pShader) for (i = 0; i < This->nmap; i++) if (This->map[i].ps == pShader) { m = &This->map[i]; f = m->flags; break; }
     This->curmap = (m && m->entry >= 0) ? m : NULL;
+    This->dirty = 1;
     if ((f ^ This->cur) & PS14_SCALE_C1_C3) { This->cur = f; ps_upload(This, 1, 3); }   /* scaling changed: c1..c3 again */
     This->cur = f;
     ps_bind_variant(This);
+    LeaveCriticalSection(&This->cs);
+    return hr;
+}
+static int is_sub(GDEV9 *This, void *t);
+static int npot(UINT n) { return (n & (n - 1)) != 0; }
+/* YCbCrShaderPSMask samples the mask on stage 4, which takes the dimensions of the Y plane's stage 0 (gecko_ps14.h):
+ * log once when a mask/Y pair is not one the hardware samples right (cs held) */
+static void ycbcr_mask_check(GDEV9 *This)
+{
+    static LONG once; IDirect3DBaseTexture9 *y = This->ltex[0], *m = This->ltex[3]; D3DSURFACE_DESC dy, dm;
+    if (once || !y || !m || y->lpVtbl->GetType(y) != D3DRTYPE_TEXTURE || m->lpVtbl->GetType(m) != D3DRTYPE_TEXTURE) return;
+    if (FAILED(((IDirect3DTexture9 *)y)->lpVtbl->GetLevelDesc((IDirect3DTexture9 *)y, 0, &dy)) ||
+        FAILED(((IDirect3DTexture9 *)m)->lpVtbl->GetLevelDesc((IDirect3DTexture9 *)m, 0, &dm))) return;
+    if ((dm.Width > dy.Width || dm.Height > dy.Height || (npot(dm.Width) || npot(dm.Height)) != (npot(dy.Width) || npot(dy.Height))) &&
+        !InterlockedExchange(&once, 1))
+        lprintf("YCbCr with mask: mask %ux%u, Y plane %ux%u - the hardware samples this pair wrongly (stage 4 / stage 0)\r\n",
+                dm.Width, dm.Height, dy.Width, dy.Height);
+}
+/* put the program's textures and sampler states on the hardware stages the bound shader samples them on: a
+ * translation's layout (gecko_ps14.h), with its unused stages empty; otherwise stage n on stage n (cs held) */
+static void stages_apply(GDEV9 *This)
+{
+    signed char from[NSTAGE]; int p, t;
+    if (This->curmap) {
+        const signed char *st = GECKO_PS14[This->curmap->entry].stage;
+        for (p = 0; p < NSTAGE; p++) from[p] = -1;
+        for (p = 0; p < 4; p++) if (st[p] >= 0) from[(int)st[p]] = (signed char)p;
+        if (st[3] == 4 && (This->curmap->flags & PS14_SCALE_C1_C3)) ycbcr_mask_check(This);
+    } else for (p = 0; p < NSTAGE; p++) from[p] = (signed char)p;
+    for (p = 0; p < NSTAGE; p++) {
+        IDirect3DBaseTexture9 *w = from[p] >= 0 ? This->ltex[(int)from[p]] : NULL;
+        if (w != This->ptex[p]) { This->real->lpVtbl->SetTexture(This->real, p, w); This->ptex[p] = w; }
+        if (w) for (t = 1; t < NSAMP; t++) {
+            DWORD v = This->lsamp[(int)from[p]][t];
+            if (This->psamp[p][t] != v) { This->real->lpVtbl->SetSamplerState(This->real, p, (D3DSAMPLERSTATETYPE)t, v); This->psamp[p][t] = v; }
+        }
+    }
+    This->dirty = 0;
+}
+static void STAGES_FOR_DRAW(GDEV9 *This)
+{
+    if (!This->stages_on) return;
+    EnterCriticalSection(&This->cs);
+    if (This->dirty) stages_apply(This);
+    LeaveCriticalSection(&This->cs);
+}
+static HRESULT STDMETHODCALLTYPE DV_DrawPrimitive(GDEV9 *This, D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)
+{
+    STAGES_FOR_DRAW(This);
+    return This->real->lpVtbl->DrawPrimitive(This->real, PrimitiveType, StartVertex, PrimitiveCount);
+}
+static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitive(GDEV9 *This, D3DPRIMITIVETYPE t, INT BaseVertexIndex, UINT MinVertexIndex,
+    UINT NumVertices, UINT startIndex, UINT primCount)
+{
+    STAGES_FOR_DRAW(This);
+    return This->real->lpVtbl->DrawIndexedPrimitive(This->real, t, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+}
+static HRESULT STDMETHODCALLTYPE DV_DrawPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE t, UINT PrimitiveCount, CONST void *pVertexStreamZeroData,
+    UINT VertexStreamZeroStride)
+{
+    STAGES_FOR_DRAW(This);
+    return This->real->lpVtbl->DrawPrimitiveUP(This->real, t, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride);
+}
+static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE t, UINT MinVertexIndex, UINT NumVertices,
+    UINT PrimitiveCount, CONST void *pIndexData, D3DFORMAT IndexDataFormat, CONST void *pVertexStreamZeroData, UINT VertexStreamZeroStride)
+{
+    STAGES_FOR_DRAW(This);
+    return This->real->lpVtbl->DrawIndexedPrimitiveUP(This->real, t, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat,
+                                                      pVertexStreamZeroData, VertexStreamZeroStride);
+}
+static HRESULT STDMETHODCALLTYPE DV_SetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value)
+{
+    if (!This->stages_on || Sampler >= NSTAGE || (DWORD)Type < 1 || (DWORD)Type >= NSAMP)
+        return This->real->lpVtbl->SetSamplerState(This->real, Sampler, Type, Value);
+    EnterCriticalSection(&This->cs); This->lsamp[Sampler][Type] = Value; This->dirty = 1; LeaveCriticalSection(&This->cs);
+    return D3D_OK;
+}
+static HRESULT STDMETHODCALLTYPE DV_GetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD *pValue)
+{
+    if (!This->stages_on || Sampler >= NSTAGE || (DWORD)Type < 1 || (DWORD)Type >= NSAMP)
+        return This->real->lpVtbl->GetSamplerState(This->real, Sampler, Type, pValue);
+    if (!pValue) return D3DERR_INVALIDCALL;
+    EnterCriticalSection(&This->cs); *pValue = This->lsamp[Sampler][Type]; LeaveCriticalSection(&This->cs);
+    return D3D_OK;
+}
+static HRESULT STDMETHODCALLTYPE DV_GetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9 **ppTexture)
+{
+    if (!This->stages_on || Stage >= NSTAGE) return This->real->lpVtbl->GetTexture(This->real, Stage, ppTexture);
+    if (!ppTexture) return D3DERR_INVALIDCALL;
+    EnterCriticalSection(&This->cs);
+    if ((*ppTexture = This->ltex[Stage]) != NULL) (*ppTexture)->lpVtbl->AddRef(*ppTexture);
+    LeaveCriticalSection(&This->cs);
+    return D3D_OK;
+}
+/* Reset puts every state back to its default: drop the layer's texture references first (the program may have
+ * released D3DPOOL_DEFAULT textures that must be gone before Reset), and start again from the device's defaults */
+static HRESULT STDMETHODCALLTYPE DV_Reset(GDEV9 *This, D3DPRESENT_PARAMETERS *pPresentationParameters)
+{
+    HRESULT hr; int st, ty;
+    if (!This->stages_on) return This->real->lpVtbl->Reset(This->real, pPresentationParameters);
+    EnterCriticalSection(&This->cs);
+    for (st = 0; st < NSTAGE; st++) {
+        if (This->ptex[st]) { This->real->lpVtbl->SetTexture(This->real, st, NULL); This->ptex[st] = NULL; }
+        if (This->ltex[st]) { This->ltex[st]->lpVtbl->Release(This->ltex[st]); This->ltex[st] = NULL; }
+    }
+    This->l8stages = 0;
+    hr = This->real->lpVtbl->Reset(This->real, pPresentationParameters);
+    for (st = 0; st < NSTAGE; st++) for (ty = 1; ty < NSAMP; ty++) {
+        DWORD v = 0; This->real->lpVtbl->GetSamplerState(This->real, st, (D3DSAMPLERSTATETYPE)ty, &v); This->lsamp[st][ty] = This->psamp[st][ty] = v;
+    }
+    if (SUCCEEDED(hr)) { This->curmap = NULL; This->bound = NULL; This->cur = 0; }    /* the pixel shader is unbound too */
+    This->dirty = 1;
     LeaveCriticalSection(&This->cs);
     return hr;
 }
@@ -444,13 +615,23 @@ static HRESULT STDMETHODCALLTYPE DV_CreateTexture(GDEV9 *This, UINT Width, UINT 
 }
 static HRESULT STDMETHODCALLTYPE DV_SetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9 *pTexture)
 {
-    HRESULT hr = This->real->lpVtbl->SetTexture(This->real, Stage, pTexture);
-    if (SUCCEEDED(hr) && Stage < 4) {
-        unsigned bit = 1u << Stage, was;
+    HRESULT hr = D3D_OK;
+    if (!This->stages_on || Stage >= NSTAGE) hr = This->real->lpVtbl->SetTexture(This->real, Stage, pTexture);
+    if (SUCCEEDED(hr) && Stage < NSTAGE) {
+        unsigned was;
         EnterCriticalSection(&This->cs);
-        was = This->l8stages;
-        if (pTexture && is_sub(This, pTexture)) This->l8stages |= bit; else This->l8stages &= ~bit;
-        if (was != This->l8stages) ps_bind_variant(This);
+        if (This->stages_on) {                  /* bound on the hardware at the next draw (stages_apply) */
+            IDirect3DBaseTexture9 *old = This->ltex[Stage];
+            if (pTexture) pTexture->lpVtbl->AddRef(pTexture);
+            This->ltex[Stage] = pTexture; This->dirty = 1;
+            if (old) old->lpVtbl->Release(old);
+        }
+        if (Stage < 4) {
+            unsigned bit = 1u << Stage;
+            was = This->l8stages;
+            if (pTexture && is_sub(This, pTexture)) This->l8stages |= bit; else This->l8stages &= ~bit;
+            if (was != This->l8stages) ps_bind_variant(This);
+        }
         LeaveCriticalSection(&This->cs);
     }
     return hr;

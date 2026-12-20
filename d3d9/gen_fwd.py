@@ -9,7 +9,8 @@ OVERRIDE = {
     'IDirect3D9': {'QueryInterface', 'AddRef', 'Release', 'GetDeviceCaps', 'CreateDevice', 'CheckDeviceFormat'},
     'IDirect3DDevice9': {'QueryInterface', 'AddRef', 'Release', 'GetDirect3D', 'GetDeviceCaps',
                          'CreateVertexShader', 'CreatePixelShader', 'SetPixelShader', 'SetPixelShaderConstantF',
-                         'CreateTexture', 'SetTexture'},
+                         'CreateTexture', 'SetTexture', 'GetTexture', 'SetSamplerState', 'GetSamplerState', 'Reset',
+                         'DrawPrimitive', 'DrawIndexedPrimitive', 'DrawPrimitiveUP', 'DrawIndexedPrimitiveUP'},
 }
 PREFIX = {'IDirect3D9': 'D9', 'IDirect3DDevice9': 'DV'}
 WRAP = {'IDirect3D9': 'GD3D9', 'IDirect3DDevice9': 'GDEV9'}

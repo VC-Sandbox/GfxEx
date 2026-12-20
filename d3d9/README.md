@@ -37,3 +37,27 @@ Mypal stops at the first refused shader, so the full set was taken from xul.dll 
 | Mask variants | + `rcp t1.z`, `mul t1.xy`, texld of the mask, multiply | the divide becomes ps_1_4's `_dz` texture-coordinate modifier; YCbCr+mask uses 4 of 6 samplers |
 
 Stage 2 translates exactly these 12 (matched by their bytecode), remapping their constants as needed.
+
+## Stage 2 result (2026-12-19, same PC)
+
+All 12 shaders run as ps_1_4 versions (`gecko_ps14.h`, assembled at run time with D3DX from the DirectX 9.0c
+redistributable). Mypal 78 composites pages and video with Direct3D 9; SMPTE colour bars played through it match
+the software (Basic) compositor within 4 levels inside each bar, with edges up to a pixel apart because the two
+scale differently. `tools/ps14test.c` checks each translation against the original's maths (18/18 on the card).
+`tools/yuvtest.c` draws the YCbCr path the way Gecko does: A8 planes, SYSTEMMEM -> DEFAULT uploads, linear filter.
+
+What the card needed besides the translation:
+
+- **No A8 textures:** the layer creates L8 instead, and the shaders read `.b` in place of `.a` for those stages.
+- **NPOT texture coordinates are scaled per coordinate register** (`npottest`): every stage gets its own register.
+  The layer rewrites the program's vertex shaders so `oT0` is copied to `oT1..oT3` and the mask's `oT1` moves to `oT4`.
+- **NPOT dimensions leak between texture stages** (`npot2test`, `npotpair`, `npotmat`; Windows 98 Catalyst driver):
+  - Stage N samples with the dimensions of the texture on stage (N+2) mod 6 when that texture is smaller.
+  - A power-of-two texture reads wrongly when an NPOT texture is on a stage of its parity class ({0,2,4} or {1,3,5}).
+  - This is what made the video's luma wrong: the 640x360 Y plane on stage 0 was cut to the 320x180 size of Cr on stage 2.
+  - The translations therefore sample on other stages: Cr on 3, onWhite on 2, masks on 5 (4 with YCbCr). The layer
+    keeps the program's texture and sampler-state bindings and puts them on those hardware stages at each draw,
+    leaving the stages a translation does not use empty. GetTexture and GetSamplerState return the program's values.
+  - Known limit: a mask on YCbCr video is sampled right only if it is no larger than the Y plane and both are NPOT or
+    both POT; the layer logs once when that does not hold.
+- State blocks record the hardware stages, not the program's. Gecko does not use them.

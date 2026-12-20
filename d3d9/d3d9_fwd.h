@@ -77,8 +77,7 @@ static HRESULT STDMETHODCALLTYPE DV_GetSwapChain(GDEV9 *This, UINT iSwapChain, I
 { return This->real->lpVtbl->GetSwapChain(This->real, iSwapChain, pSwapChain); }
 static UINT STDMETHODCALLTYPE DV_GetNumberOfSwapChains(GDEV9 *This)
 { return This->real->lpVtbl->GetNumberOfSwapChains(This->real); }
-static HRESULT STDMETHODCALLTYPE DV_Reset(GDEV9 *This, D3DPRESENT_PARAMETERS* pPresentationParameters)
-{ return This->real->lpVtbl->Reset(This->real, pPresentationParameters); }
+static HRESULT STDMETHODCALLTYPE DV_Reset(GDEV9 *This, D3DPRESENT_PARAMETERS* pPresentationParameters);
 static HRESULT STDMETHODCALLTYPE DV_Present(GDEV9 *This, const RECT *src_rect, const RECT *dst_rect, HWND dst_window_override, const RGNDATA *dirty_region)
 { return This->real->lpVtbl->Present(This->real, src_rect, dst_rect, dst_window_override, dirty_region); }
 static HRESULT STDMETHODCALLTYPE DV_GetBackBuffer(GDEV9 *This, UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer)
@@ -172,17 +171,14 @@ static HRESULT STDMETHODCALLTYPE DV_SetClipStatus(GDEV9 *This, const D3DCLIPSTAT
 { return This->real->lpVtbl->SetClipStatus(This->real, clip_status); }
 static HRESULT STDMETHODCALLTYPE DV_GetClipStatus(GDEV9 *This, D3DCLIPSTATUS9* pClipStatus)
 { return This->real->lpVtbl->GetClipStatus(This->real, pClipStatus); }
-static HRESULT STDMETHODCALLTYPE DV_GetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9** ppTexture)
-{ return This->real->lpVtbl->GetTexture(This->real, Stage, ppTexture); }
+static HRESULT STDMETHODCALLTYPE DV_GetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9** ppTexture);
 static HRESULT STDMETHODCALLTYPE DV_SetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9* pTexture);
 static HRESULT STDMETHODCALLTYPE DV_GetTextureStageState(GDEV9 *This, DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD* pValue)
 { return This->real->lpVtbl->GetTextureStageState(This->real, Stage, Type, pValue); }
 static HRESULT STDMETHODCALLTYPE DV_SetTextureStageState(GDEV9 *This, DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value)
 { return This->real->lpVtbl->SetTextureStageState(This->real, Stage, Type, Value); }
-static HRESULT STDMETHODCALLTYPE DV_GetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD* pValue)
-{ return This->real->lpVtbl->GetSamplerState(This->real, Sampler, Type, pValue); }
-static HRESULT STDMETHODCALLTYPE DV_SetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value)
-{ return This->real->lpVtbl->SetSamplerState(This->real, Sampler, Type, Value); }
+static HRESULT STDMETHODCALLTYPE DV_GetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD* pValue);
+static HRESULT STDMETHODCALLTYPE DV_SetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value);
 static HRESULT STDMETHODCALLTYPE DV_ValidateDevice(GDEV9 *This, DWORD* pNumPasses)
 { return This->real->lpVtbl->ValidateDevice(This->real, pNumPasses); }
 static HRESULT STDMETHODCALLTYPE DV_SetPaletteEntries(GDEV9 *This, UINT palette_idx, const PALETTEENTRY *entries)
@@ -205,14 +201,10 @@ static HRESULT STDMETHODCALLTYPE DV_SetNPatchMode(GDEV9 *This, float nSegments)
 { return This->real->lpVtbl->SetNPatchMode(This->real, nSegments); }
 static float STDMETHODCALLTYPE DV_GetNPatchMode(GDEV9 *This)
 { return This->real->lpVtbl->GetNPatchMode(This->real); }
-static HRESULT STDMETHODCALLTYPE DV_DrawPrimitive(GDEV9 *This, D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount)
-{ return This->real->lpVtbl->DrawPrimitive(This->real, PrimitiveType, StartVertex, PrimitiveCount); }
-static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitive(GDEV9 *This, D3DPRIMITIVETYPE a0, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount)
-{ return This->real->lpVtbl->DrawIndexedPrimitive(This->real, a0, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount); }
-static HRESULT STDMETHODCALLTYPE DV_DrawPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE primitive_type, UINT primitive_count, const void *data, UINT stride)
-{ return This->real->lpVtbl->DrawPrimitiveUP(This->real, primitive_type, primitive_count, data, stride); }
-static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE primitive_type, UINT min_vertex_idx, UINT vertex_count, UINT primitive_count, const void *index_data, D3DFORMAT index_format, const void *data, UINT stride)
-{ return This->real->lpVtbl->DrawIndexedPrimitiveUP(This->real, primitive_type, min_vertex_idx, vertex_count, primitive_count, index_data, index_format, data, stride); }
+static HRESULT STDMETHODCALLTYPE DV_DrawPrimitive(GDEV9 *This, D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount);
+static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitive(GDEV9 *This, D3DPRIMITIVETYPE a0, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount);
+static HRESULT STDMETHODCALLTYPE DV_DrawPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE primitive_type, UINT primitive_count, const void *data, UINT stride);
+static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE primitive_type, UINT min_vertex_idx, UINT vertex_count, UINT primitive_count, const void *index_data, D3DFORMAT index_format, const void *data, UINT stride);
 static HRESULT STDMETHODCALLTYPE DV_ProcessVertices(GDEV9 *This, UINT SrcStartIndex, UINT DestIndex, UINT VertexCount, IDirect3DVertexBuffer9* pDestBuffer, IDirect3DVertexDeclaration9* pVertexDecl, DWORD Flags)
 { return This->real->lpVtbl->ProcessVertices(This->real, SrcStartIndex, DestIndex, VertexCount, pDestBuffer, pVertexDecl, Flags); }
 static HRESULT STDMETHODCALLTYPE DV_CreateVertexDeclaration(GDEV9 *This, const D3DVERTEXELEMENT9 *elements, IDirect3DVertexDeclaration9 **declaration)
