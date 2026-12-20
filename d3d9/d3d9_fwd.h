@@ -161,12 +161,9 @@ static HRESULT STDMETHODCALLTYPE DV_SetRenderState(GDEV9 *This, D3DRENDERSTATETY
 { return This->real->lpVtbl->SetRenderState(This->real, State, Value); }
 static HRESULT STDMETHODCALLTYPE DV_GetRenderState(GDEV9 *This, D3DRENDERSTATETYPE State, DWORD* pValue)
 { return This->real->lpVtbl->GetRenderState(This->real, State, pValue); }
-static HRESULT STDMETHODCALLTYPE DV_CreateStateBlock(GDEV9 *This, D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB)
-{ return This->real->lpVtbl->CreateStateBlock(This->real, Type, ppSB); }
-static HRESULT STDMETHODCALLTYPE DV_BeginStateBlock(GDEV9 *This)
-{ return This->real->lpVtbl->BeginStateBlock(This->real); }
-static HRESULT STDMETHODCALLTYPE DV_EndStateBlock(GDEV9 *This, IDirect3DStateBlock9** ppSB)
-{ return This->real->lpVtbl->EndStateBlock(This->real, ppSB); }
+static HRESULT STDMETHODCALLTYPE DV_CreateStateBlock(GDEV9 *This, D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB);
+static HRESULT STDMETHODCALLTYPE DV_BeginStateBlock(GDEV9 *This);
+static HRESULT STDMETHODCALLTYPE DV_EndStateBlock(GDEV9 *This, IDirect3DStateBlock9** ppSB);
 static HRESULT STDMETHODCALLTYPE DV_SetClipStatus(GDEV9 *This, const D3DCLIPSTATUS9 *clip_status)
 { return This->real->lpVtbl->SetClipStatus(This->real, clip_status); }
 static HRESULT STDMETHODCALLTYPE DV_GetClipStatus(GDEV9 *This, D3DCLIPSTATUS9* pClipStatus)
@@ -179,8 +176,7 @@ static HRESULT STDMETHODCALLTYPE DV_SetTextureStageState(GDEV9 *This, DWORD Stag
 { return This->real->lpVtbl->SetTextureStageState(This->real, Stage, Type, Value); }
 static HRESULT STDMETHODCALLTYPE DV_GetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD* pValue);
 static HRESULT STDMETHODCALLTYPE DV_SetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value);
-static HRESULT STDMETHODCALLTYPE DV_ValidateDevice(GDEV9 *This, DWORD* pNumPasses)
-{ return This->real->lpVtbl->ValidateDevice(This->real, pNumPasses); }
+static HRESULT STDMETHODCALLTYPE DV_ValidateDevice(GDEV9 *This, DWORD* pNumPasses);
 static HRESULT STDMETHODCALLTYPE DV_SetPaletteEntries(GDEV9 *This, UINT palette_idx, const PALETTEENTRY *entries)
 { return This->real->lpVtbl->SetPaletteEntries(This->real, palette_idx, entries); }
 static HRESULT STDMETHODCALLTYPE DV_GetPaletteEntries(GDEV9 *This, UINT PaletteNumber, PALETTEENTRY* pEntries)
@@ -205,8 +201,7 @@ static HRESULT STDMETHODCALLTYPE DV_DrawPrimitive(GDEV9 *This, D3DPRIMITIVETYPE 
 static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitive(GDEV9 *This, D3DPRIMITIVETYPE a0, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount);
 static HRESULT STDMETHODCALLTYPE DV_DrawPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE primitive_type, UINT primitive_count, const void *data, UINT stride);
 static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitiveUP(GDEV9 *This, D3DPRIMITIVETYPE primitive_type, UINT min_vertex_idx, UINT vertex_count, UINT primitive_count, const void *index_data, D3DFORMAT index_format, const void *data, UINT stride);
-static HRESULT STDMETHODCALLTYPE DV_ProcessVertices(GDEV9 *This, UINT SrcStartIndex, UINT DestIndex, UINT VertexCount, IDirect3DVertexBuffer9* pDestBuffer, IDirect3DVertexDeclaration9* pVertexDecl, DWORD Flags)
-{ return This->real->lpVtbl->ProcessVertices(This->real, SrcStartIndex, DestIndex, VertexCount, pDestBuffer, pVertexDecl, Flags); }
+static HRESULT STDMETHODCALLTYPE DV_ProcessVertices(GDEV9 *This, UINT SrcStartIndex, UINT DestIndex, UINT VertexCount, IDirect3DVertexBuffer9* pDestBuffer, IDirect3DVertexDeclaration9* pVertexDecl, DWORD Flags);
 static HRESULT STDMETHODCALLTYPE DV_CreateVertexDeclaration(GDEV9 *This, const D3DVERTEXELEMENT9 *elements, IDirect3DVertexDeclaration9 **declaration)
 { return This->real->lpVtbl->CreateVertexDeclaration(This->real, elements, declaration); }
 static HRESULT STDMETHODCALLTYPE DV_SetVertexDeclaration(GDEV9 *This, IDirect3DVertexDeclaration9* pDecl)
@@ -218,10 +213,8 @@ static HRESULT STDMETHODCALLTYPE DV_SetFVF(GDEV9 *This, DWORD FVF)
 static HRESULT STDMETHODCALLTYPE DV_GetFVF(GDEV9 *This, DWORD* pFVF)
 { return This->real->lpVtbl->GetFVF(This->real, pFVF); }
 static HRESULT STDMETHODCALLTYPE DV_CreateVertexShader(GDEV9 *This, const DWORD *byte_code, IDirect3DVertexShader9 **shader);
-static HRESULT STDMETHODCALLTYPE DV_SetVertexShader(GDEV9 *This, IDirect3DVertexShader9* pShader)
-{ return This->real->lpVtbl->SetVertexShader(This->real, pShader); }
-static HRESULT STDMETHODCALLTYPE DV_GetVertexShader(GDEV9 *This, IDirect3DVertexShader9** ppShader)
-{ return This->real->lpVtbl->GetVertexShader(This->real, ppShader); }
+static HRESULT STDMETHODCALLTYPE DV_SetVertexShader(GDEV9 *This, IDirect3DVertexShader9* pShader);
+static HRESULT STDMETHODCALLTYPE DV_GetVertexShader(GDEV9 *This, IDirect3DVertexShader9** ppShader);
 static HRESULT STDMETHODCALLTYPE DV_SetVertexShaderConstantF(GDEV9 *This, UINT reg_idx, const float *data, UINT count)
 { return This->real->lpVtbl->SetVertexShaderConstantF(This->real, reg_idx, data, count); }
 static HRESULT STDMETHODCALLTYPE DV_GetVertexShaderConstantF(GDEV9 *This, UINT StartRegister, float* pConstantData, UINT Vector4fCount)
@@ -251,8 +244,7 @@ static HRESULT STDMETHODCALLTYPE DV_SetPixelShader(GDEV9 *This, IDirect3DPixelSh
 static HRESULT STDMETHODCALLTYPE DV_GetPixelShader(GDEV9 *This, IDirect3DPixelShader9** ppShader)
 { return This->real->lpVtbl->GetPixelShader(This->real, ppShader); }
 static HRESULT STDMETHODCALLTYPE DV_SetPixelShaderConstantF(GDEV9 *This, UINT reg_idx, const float *data, UINT count);
-static HRESULT STDMETHODCALLTYPE DV_GetPixelShaderConstantF(GDEV9 *This, UINT StartRegister, float* pConstantData, UINT Vector4fCount)
-{ return This->real->lpVtbl->GetPixelShaderConstantF(This->real, StartRegister, pConstantData, Vector4fCount); }
+static HRESULT STDMETHODCALLTYPE DV_GetPixelShaderConstantF(GDEV9 *This, UINT StartRegister, float* pConstantData, UINT Vector4fCount);
 static HRESULT STDMETHODCALLTYPE DV_SetPixelShaderConstantI(GDEV9 *This, UINT reg_idx, const int *data, UINT count)
 { return This->real->lpVtbl->SetPixelShaderConstantI(This->real, reg_idx, data, count); }
 static HRESULT STDMETHODCALLTYPE DV_GetPixelShaderConstantI(GDEV9 *This, UINT StartRegister, int* pConstantData, UINT Vector4iCount)
@@ -261,10 +253,8 @@ static HRESULT STDMETHODCALLTYPE DV_SetPixelShaderConstantB(GDEV9 *This, UINT re
 { return This->real->lpVtbl->SetPixelShaderConstantB(This->real, reg_idx, data, count); }
 static HRESULT STDMETHODCALLTYPE DV_GetPixelShaderConstantB(GDEV9 *This, UINT StartRegister, WINBOOL* pConstantData, UINT BoolCount)
 { return This->real->lpVtbl->GetPixelShaderConstantB(This->real, StartRegister, pConstantData, BoolCount); }
-static HRESULT STDMETHODCALLTYPE DV_DrawRectPatch(GDEV9 *This, UINT handle, const float *segment_count, const D3DRECTPATCH_INFO *patch_info)
-{ return This->real->lpVtbl->DrawRectPatch(This->real, handle, segment_count, patch_info); }
-static HRESULT STDMETHODCALLTYPE DV_DrawTriPatch(GDEV9 *This, UINT handle, const float *segment_count, const D3DTRIPATCH_INFO *patch_info)
-{ return This->real->lpVtbl->DrawTriPatch(This->real, handle, segment_count, patch_info); }
+static HRESULT STDMETHODCALLTYPE DV_DrawRectPatch(GDEV9 *This, UINT handle, const float *segment_count, const D3DRECTPATCH_INFO *patch_info);
+static HRESULT STDMETHODCALLTYPE DV_DrawTriPatch(GDEV9 *This, UINT handle, const float *segment_count, const D3DTRIPATCH_INFO *patch_info);
 static HRESULT STDMETHODCALLTYPE DV_DeletePatch(GDEV9 *This, UINT Handle)
 { return This->real->lpVtbl->DeletePatch(This->real, Handle); }
 static HRESULT STDMETHODCALLTYPE DV_CreateQuery(GDEV9 *This, D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery)

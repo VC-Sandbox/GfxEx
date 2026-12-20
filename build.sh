@@ -11,7 +11,7 @@ H=$(echo '#include <d3d9.h>' | $CC -x c -E -M - | tr ' \\' '\n\n' | grep -m1 '/d
 python3 d3d9/gen_fwd.py "$H" > d3d9/d3d9_fwd.h
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -shared -nostartfiles -Wl,-e,_DllMain@12 \
     -Wl,--kill-at -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat \
-    -Wl,--enable-reloc-section -o build/gfxd3d9.dll d3d9/gfxd3d9.c d3d9/gfxd3d9.def -luuid -luser32 -lkernel32
+    -Wl,--enable-reloc-section -o build/gfxd3d9.dll d3d9/gfxd3d9.c d3d9/gfxd3d9.def -luuid -luser32 -ladvapi32 -lkernel32
 $CC -O2 -march=i586 -Wall -o build/SHDIS.EXE d3d9/tools/shdis.c
 $CC -O2 -march=i586 -Wall -Wno-format -o build/PS14TEST.EXE d3d9/tools/ps14test.c -luser32
 $CC -O2 -march=i586 -Wall -Wno-format -o build/YUVTEST.EXE d3d9/tools/yuvtest.c -luser32

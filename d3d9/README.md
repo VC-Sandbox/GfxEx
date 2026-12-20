@@ -60,4 +60,17 @@ What the card needed besides the translation:
     leaving the stages a translation does not use empty. GetTexture and GetSamplerState return the program's values.
   - Known limit: a mask on YCbCr video is sampled right only if it is no larger than the Y plane and both are NPOT or
     both POT; the layer logs once when that does not hold.
-- State blocks record the hardware stages, not the program's. Gecko does not use them.
+- State blocks are wrapped: Capture and CreateStateBlock first put the program's own stage state back on the
+  hardware, and Apply reads the stages, shaders and constants back into the layer's shadow.
+
+## Which programs the layer changes
+
+The translations cover one shader set (Gecko's compositor in Mypal 78), so raising the caps for any other program
+would make it pick shaders that cannot run. The layer therefore changes behaviour only for the programs named in
+`HKLM\Software\GfxEx\D3D9` "Programs" (exe names separated by `;`, e.g. `mypal.exe`). Every other process loading
+it gets the real d3d9.dll unchanged, without a log. For listed programs on hardware without pixel shader 2.0:
+
+- caps report shader 2.0, A8 textures become L8;
+- vertex processing is forced to software only when the hardware lacks vertex shader 2.0;
+- each vertex shader also gets a twin with per-stage coordinates. The twin is bound only while a translated pixel
+  shader is bound, and the program's own shader is used otherwise.

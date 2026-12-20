@@ -1,17 +1,20 @@
 /*
- * gfxd3d9.c - GfxEx Direct3D 9 layer, stage 1 ("observe").
+ * gfxd3d9.c - GfxEx Direct3D 9 layer.
  *
  * A d3d9.dll stand-in with its own module name (gfxd3d9.dll). On Windows 98 + KernelEx-NG it is loaded instead of
  * SYSTEM\d3d9.dll when HKLM\Software\KernelEx\KexNG "D3D9Layer" names it (modern programs only). It loads the real
- * SYSTEM\D3D9.DLL itself and forwards everything, except:
- *   - IDirect3D9/IDirect3DDevice9::GetDeviceCaps (HAL): vertex and pixel shader 2.0 (Mypal 78's Direct3D 9
- *     compositor requires both; a Radeon 9000's driver has 1.1 / 1.4);
- *   - IDirect3D9::CreateDevice: software vertex processing instead of hardware/mixed (vs_2_0 then runs in the
- *     DirectX runtime on the CPU);
- *   - CreateVertexShader / CreatePixelShader: logged with their bytecode and, when d3dx9_31.dll (or older) is
- *     installed, a disassembly. Stage 1 still passes ps_2_0 to the real runtime, which refuses it on ps_1_4 hardware:
- *     the log is the list stage 2 has to translate.
- * Log: GFXEX_D3D9.LOG next to this DLL. Imports: KERNEL32, USER32 (wvsprintfA) only.
+ * SYSTEM\D3D9.DLL itself and forwards everything. For a listed program (below) on hardware without pixel shader 2.0
+ * (a Radeon 9000: VS 1.1 / PS 1.4) it also:
+ *   - reports vertex and pixel shader 2.0 (Mypal 78's Direct3D 9 compositor requires both) and A8 textures (made L8);
+ *   - creates the device with software vertex processing when the hardware lacks vertex shader 2.0;
+ *   - runs the ps_2_0 shaders of Gecko's compositor as ps_1_4 versions (gecko_ps14.h, matched by bytecode hash),
+ *     with the constants adapted, and works around the driver's texture-stage bugs (README "Stage 2 result").
+ * Shaders are logged with a disassembly when d3dx9_31.dll (or older) is installed.
+ *
+ * The layer changes behaviour only for the programs listed in HKLM\Software\GfxEx\D3D9 "Programs" (exe names,
+ * separated by ';'): its translations cover one known shader set, so for any other program raised caps would make it
+ * choose shaders that cannot run. Every other process gets the real d3d9.dll unchanged (pure forwarding).
+ * Log: GFXEX_D3D9.LOG next to this DLL. Imports: KERNEL32, USER32 (wvsprintfA), ADVAPI32 (registry) only.
  */
 #define COBJMACROS
 #define CINTERFACE
@@ -30,6 +33,7 @@ typedef struct GD3D9 { const IDirect3D9Vtbl *lpVtbl; IDirect3D9 *real; LONG ref;
 #define NVAR 16                     /* stand-in patterns of stages 0..3 */
 typedef struct { IDirect3DPixelShader9 *ps; unsigned flags; int entry; IDirect3DPixelShader9 *var[NVAR]; } PSMAP;
 #define NSUB 256                    /* textures created as L8 for A8 */
+#define NVSMAP 512                  /* vertex shaders with a remapped twin */
 #define NSTAGE 8                    /* texture stages the layer moves */
 #define NSAMP 14                    /* sampler state types 1..13 (D3DSAMP_ADDRESSU..D3DSAMP_DMAPOFFSET) */
 typedef struct GDEV9 {
@@ -51,6 +55,13 @@ typedef struct GDEV9 {
     IDirect3DBaseTexture9 *ltex[NSTAGE];        /* the program's textures (one reference held each) */
     IDirect3DBaseTexture9 *ptex[NSTAGE];        /* on the hardware stages (referenced by the real device) */
     DWORD lsamp[NSTAGE][NSAMP], psamp[NSTAGE][NSAMP];
+    int xlate;                      /* 1 = translate (listed program on hardware without pixel shader 2.0) */
+    int recording;                  /* between BeginStateBlock and EndStateBlock: Set* go to the real device as is */
+    struct { IDirect3DVertexShader9 *vs, *twin; } vmap[NVSMAP]; int nvmap;   /* vertex shaders and their remapped twins */
+    IDirect3DVertexShader9 *cur_vs; /* the program's bound vertex shader (one reference held) */
+    IDirect3DPixelShader9 *cur_ps;  /* the program's bound pixel shader (one reference held; translating devices) */
+    IDirect3DVertexShader9 *bound_vs; /* given to the real device (cur_vs or its twin) */
+    unsigned evict;                 /* round-robin slot for full map tables */
 } GDEV9;
 #include "gecko_ps14.h"
 
@@ -83,11 +94,33 @@ static void log_open(void)
     if (g_log == INVALID_HANDLE_VALUE) return;
     SetFilePointer(g_log, 0, NULL, FILE_END);
     GetLocalTime(&t); GetModuleFileNameA(NULL, exe, MAX_PATH);
-    lprintf("\r\n##### GfxEx d3d9 stage 1, process %08lx %04d-%02d-%02d %02d:%02d:%02d  %s\r\n",
+    lprintf("\r\n##### GfxEx d3d9 (listed in GfxEx\\D3D9 Programs), process %08lx %04d-%02d-%02d %02d:%02d:%02d  %s\r\n",
             GetCurrentProcessId(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, exe);
 }
 
 /* ------------------------------------------------------------------ the real d3d9.dll */
+/* is this process one of HKLM\Software\GfxEx\D3D9 "Programs" (exe base names, ';' or ',' separated)? */
+static int g_active;
+static void program_check(void)
+{
+    char exe[MAX_PATH], list[1024], *b = exe, *p, *q; HKEY k; DWORD t = 0, cb = sizeof(list) - 1; LONG r;
+    if (!GetModuleFileNameA(NULL, exe, MAX_PATH)) return;
+    for (p = exe; *p; p++) if (*p == '\\' || *p == '/') b = p + 1;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\GfxEx\\D3D9", 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) return;
+    r = RegQueryValueExA(k, "Programs", NULL, &t, (LPBYTE)list, &cb);
+    RegCloseKey(k);
+    if (r != ERROR_SUCCESS || t != REG_SZ) return;
+    list[cb < sizeof(list) ? cb : sizeof(list) - 1] = 0;
+    for (p = list; *p; p = q) {
+        char c; while (*p == ';' || *p == ',' || *p == ' ') p++;
+        for (q = p; *q && *q != ';' && *q != ','; q++) ;
+        while (q > p && q[-1] == ' ') q--;
+        c = *q; *q = 0;
+        if (*p && !lstrcmpiA(p, b)) g_active = 1;
+        *q = c; while (*q == ' ') q++;
+        if (g_active) break;
+    }
+}
 typedef IDirect3D9 *(WINAPI *T_C9)(UINT);
 static FARPROC real_proc(const char *n)
 {
@@ -272,17 +305,24 @@ static ULONG STDMETHODCALLTYPE D9_Release(GD3D9 *This)
     if (!r) { This->real->lpVtbl->Release(This->real); HeapFree(GetProcessHeap(), 0, This); }
     return (ULONG)r;
 }
+/* will a device on this adapter translate (listed program, hardware without pixel shader 2.0)? */
+static int adapter_xlate(IDirect3D9 *d, UINT Adapter, D3DDEVTYPE DeviceType)
+{
+    D3DCAPS9 c;
+    return g_active && DeviceType == D3DDEVTYPE_HAL && SUCCEEDED(d->lpVtbl->GetDeviceCaps(d, Adapter, DeviceType, &c)) &&
+           (c.PixelShaderVersion & 0xFFFF) < 0x0200;
+}
 static HRESULT STDMETHODCALLTYPE D9_GetDeviceCaps(GD3D9 *This, UINT Adapter, D3DDEVTYPE DeviceType, D3DCAPS9 *pCaps)
 {
     HRESULT hr = This->real->lpVtbl->GetDeviceCaps(This->real, Adapter, DeviceType, pCaps);
-    if (SUCCEEDED(hr) && pCaps) patch_caps(pCaps, "IDirect3D9");
+    if (SUCCEEDED(hr) && pCaps && g_active) patch_caps(pCaps, "IDirect3D9");
     return hr;
 }
 static HRESULT STDMETHODCALLTYPE D9_CheckDeviceFormat(GD3D9 *This, UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT AdapterFormat,
     DWORD Usage, D3DRESOURCETYPE RType, D3DFORMAT CheckFormat)
 {
     HRESULT hr = This->real->lpVtbl->CheckDeviceFormat(This->real, Adapter, DeviceType, AdapterFormat, Usage, RType, CheckFormat);
-    if (FAILED(hr) && CheckFormat == D3DFMT_A8 && RType == D3DRTYPE_TEXTURE && !(Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) &&
+    if (FAILED(hr) && CheckFormat == D3DFMT_A8 && adapter_xlate(This->real, Adapter, DeviceType) && RType == D3DRTYPE_TEXTURE && !(Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) &&
         SUCCEEDED(This->real->lpVtbl->CheckDeviceFormat(This->real, Adapter, DeviceType, AdapterFormat, Usage, RType, D3DFMT_L8)))
         hr = D3D_OK;                 /* the device makes L8 stand-ins (DV_CreateTexture) */
     return hr;
@@ -290,11 +330,15 @@ static HRESULT STDMETHODCALLTYPE D9_CheckDeviceFormat(GD3D9 *This, UINT Adapter,
 static HRESULT STDMETHODCALLTYPE D9_CreateDevice(GD3D9 *This, UINT Adapter, D3DDEVTYPE DeviceType, HWND hFocusWindow,
     DWORD BehaviorFlags, D3DPRESENT_PARAMETERS *pPresentationParameters, IDirect3DDevice9 **ppReturnedDeviceInterface)
 {
-    DWORD fl = BehaviorFlags; HRESULT hr; IDirect3DDevice9 *d = NULL; GDEV9 *w;
+    DWORD fl = BehaviorFlags; HRESULT hr; IDirect3DDevice9 *d = NULL; GDEV9 *w; int swvp;
     if (!ppReturnedDeviceInterface) return D3DERR_INVALIDCALL;
     *ppReturnedDeviceInterface = NULL;
-    if (DeviceType == D3DDEVTYPE_HAL && (fl & (D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING)))
-        fl = (fl & ~(D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING | D3DCREATE_PUREDEVICE)) | D3DCREATE_SOFTWARE_VERTEXPROCESSING;
+    {   D3DCAPS9 hc;   /* vs_2_0 on hardware without it: the runtime runs it on the CPU (software vertex processing) */
+        swvp = g_active && DeviceType == D3DDEVTYPE_HAL && SUCCEEDED(This->real->lpVtbl->GetDeviceCaps(This->real, Adapter, DeviceType, &hc)) &&
+               (hc.VertexShaderVersion & 0xFFFF) < 0x0200; }
+    if (swvp && (fl & (D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING)))
+        fl = (fl & ~(D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING)) | D3DCREATE_SOFTWARE_VERTEXPROCESSING;
+    if (swvp || adapter_xlate(This->real, Adapter, DeviceType)) fl &= ~D3DCREATE_PUREDEVICE;   /* the layer reads state back */
     hr = This->real->lpVtbl->CreateDevice(This->real, Adapter, DeviceType, hFocusWindow, fl, pPresentationParameters, &d);
     lprintf("CreateDevice(adapter %u, type %u, flags %08lx -> %08lx, %lux%lu fmt %lu windowed %d) -> hr %08lx\r\n",
             Adapter, (UINT)DeviceType, BehaviorFlags, fl, pPresentationParameters ? pPresentationParameters->BackBufferWidth : 0,
@@ -306,17 +350,18 @@ static HRESULT STDMETHODCALLTYPE D9_CreateDevice(GD3D9 *This, UINT Adapter, D3DD
     w->lpVtbl = &DV_vtbl; w->real = d; w->ref = 1; w->d3d = This; InterlockedIncrement(&This->ref);
     InitializeCriticalSection(&w->cs);
     {   D3DCAPS9 c; if (SUCCEEDED(d->lpVtbl->GetDeviceCaps(d, &c))) w->real_ps = c.PixelShaderVersion & 0xFFFF; }
+    w->xlate = g_active && (w->real_ps & 0xFFFF) < 0x0200;
     {   D3DDISPLAYMODE dm;
-        w->a8_ok = SUCCEEDED(This->real->lpVtbl->GetAdapterDisplayMode(This->real, Adapter, &dm)) &&
-                   SUCCEEDED(This->real->lpVtbl->CheckDeviceFormat(This->real, Adapter, DeviceType, dm.Format, 0, D3DRTYPE_TEXTURE, D3DFMT_A8));
+        w->a8_ok = !w->xlate || (SUCCEEDED(This->real->lpVtbl->GetAdapterDisplayMode(This->real, Adapter, &dm)) &&
+                   SUCCEEDED(This->real->lpVtbl->CheckDeviceFormat(This->real, Adapter, DeviceType, dm.Format, 0, D3DRTYPE_TEXTURE, D3DFMT_A8)));
         if (!w->a8_ok) lputs("  device: no A8 textures - L8 stand-ins\r\n"); }
-    if ((w->real_ps & 0xFFFF) < 0x0200) {
+    if (w->xlate) {
         int st, ty; w->stages_on = 1;
         for (st = 0; st < NSTAGE; st++) for (ty = 1; ty < NSAMP; ty++) {
             DWORD v = 0; d->lpVtbl->GetSamplerState(d, st, (D3DSAMPLERSTATETYPE)ty, &v); w->lsamp[st][ty] = w->psamp[st][ty] = v;
         }
     }
-    lprintf("  device: real pixel shader version %04lx%s\r\n", w->real_ps, (w->real_ps & 0xFFFF) < 0x0200 ? " - ps_2_0 shaders get ps_1_4 versions" : "");
+    lprintf("  device: real pixel shader version %04lx%s\r\n", w->real_ps, w->xlate ? " - ps_2_0 shaders get ps_1_4 versions" : " - pass-through");
     *ppReturnedDeviceInterface = (IDirect3DDevice9 *)w;
     return hr;
 }
@@ -337,6 +382,9 @@ static ULONG STDMETHODCALLTYPE DV_Release(GDEV9 *This)
         int i, k;
         for (i = 0; i < This->nmap; i++) for (k = 1; k < NVAR; k++) if (This->map[i].var[k]) This->map[i].var[k]->lpVtbl->Release(This->map[i].var[k]);
         for (i = 0; i < NSTAGE; i++) if (This->ltex[i]) This->ltex[i]->lpVtbl->Release(This->ltex[i]);
+        for (i = 0; i < This->nvmap; i++) if (This->vmap[i].twin) This->vmap[i].twin->lpVtbl->Release(This->vmap[i].twin);
+        if (This->cur_vs) This->cur_vs->lpVtbl->Release(This->cur_vs);
+        if (This->cur_ps) This->cur_ps->lpVtbl->Release(This->cur_ps);
         This->real->lpVtbl->Release(This->real); DeleteCriticalSection(&This->cs); HeapFree(GetProcessHeap(), 0, This);
         if (d) D9_Release(d);
     }
@@ -351,7 +399,7 @@ static HRESULT STDMETHODCALLTYPE DV_GetDirect3D(GDEV9 *This, IDirect3D9 **ppD3D9
 static HRESULT STDMETHODCALLTYPE DV_GetDeviceCaps(GDEV9 *This, D3DCAPS9 *pCaps)
 {
     HRESULT hr = This->real->lpVtbl->GetDeviceCaps(This->real, pCaps);
-    if (SUCCEEDED(hr) && pCaps) patch_caps(pCaps, "IDirect3DDevice9");
+    if (SUCCEEDED(hr) && pCaps && g_active) patch_caps(pCaps, "IDirect3DDevice9");
     return hr;
 }
 /* vs_2_x token stream for the ps_1_4 translations (gecko_ps14.h "Texture stages"): the driver scales non-power-of-two
@@ -392,22 +440,75 @@ static DWORD *vs_remap(const DWORD *t, DWORD n)
     o[k++] = 0x0000FFFF;
     return o;
 }
+/* remember vertex shader vs and its remapped twin (cs held); a released shader's address can come back */
+static void vs_note(GDEV9 *This, IDirect3DVertexShader9 *vs, IDirect3DVertexShader9 *twin)
+{
+    int i;
+    for (i = 0; i < This->nvmap; i++) if (This->vmap[i].vs == vs) break;
+    if (i == This->nvmap) {
+        if (This->nvmap < NVSMAP) This->nvmap++;
+        else {
+            do i = (int)(This->evict++ % NVSMAP); while (This->vmap[i].vs == This->cur_vs);
+            lprintf("vertex shader table full (%d): twin of %08lx dropped\r\n", NVSMAP, (DWORD)(ULONG_PTR)This->vmap[i].vs);
+        }
+    }
+    if (This->vmap[i].twin) This->vmap[i].twin->lpVtbl->Release(This->vmap[i].twin);  /* the real device keeps a bound one */
+    This->vmap[i].vs = vs; This->vmap[i].twin = twin;
+}
+static IDirect3DVertexShader9 *vs_twin(GDEV9 *This, IDirect3DVertexShader9 *vs)   /* cs held */
+{
+    int i;
+    if (vs) for (i = 0; i < This->nvmap; i++) if (This->vmap[i].vs == vs) return This->vmap[i].twin;
+    return NULL;
+}
+/* the program's shader is created as it is; on translating devices a twin with per-stage texture coordinates
+ * (vs_remap) is created too and used only while a translated pixel shader is bound (stages_apply) */
 static HRESULT STDMETHODCALLTYPE DV_CreateVertexShader(GDEV9 *This, CONST DWORD *pFunction, IDirect3DVertexShader9 **ppShader)
 {
-    HRESULT hr; DWORD *m = NULL, n = shader_len(pFunction);
-    if ((This->real_ps & 0xFFFF) < 0x0200 && n) m = vs_remap(pFunction, n);
-    hr = This->real->lpVtbl->CreateVertexShader(This->real, m ? m : pFunction, ppShader);
+    HRESULT hr = This->real->lpVtbl->CreateVertexShader(This->real, pFunction, ppShader);
+    DWORD *m, n; IDirect3DVertexShader9 *twin = NULL;
+    if (!This->xlate) return hr;
     log_shader("vertex shader", pFunction, hr);
-    if (m) { lprintf("  -> with texture coordinates per stage (oT0 copied to oT1..oT3, oT1 moved to oT4): hr %08lx\r\n", (DWORD)hr);
-             log_shader("vertex shader (remapped)", m, hr); HeapFree(GetProcessHeap(), 0, m); }
+    if (FAILED(hr) || !ppShader || !*ppShader) return hr;
+    if ((n = shader_len(pFunction)) != 0 && (m = vs_remap(pFunction, n)) != NULL) {
+        HRESULT h2 = This->real->lpVtbl->CreateVertexShader(This->real, m, &twin);
+        lprintf("  twin with texture coordinates per stage (oT0 copied to oT1..oT3, oT1 moved to oT4): hr %08lx\r\n", (DWORD)h2);
+        if (FAILED(h2)) twin = NULL; else log_shader("vertex shader (twin)", m, h2);
+        HeapFree(GetProcessHeap(), 0, m);
+    }
+    EnterCriticalSection(&This->cs); vs_note(This, *ppShader, twin); LeaveCriticalSection(&This->cs);
     return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_SetVertexShader(GDEV9 *This, IDirect3DVertexShader9 *pShader)
+{
+    if (!This->stages_on || This->recording) return This->real->lpVtbl->SetVertexShader(This->real, pShader);
+    EnterCriticalSection(&This->cs);
+    if (pShader) pShader->lpVtbl->AddRef(pShader);
+    if (This->cur_vs) This->cur_vs->lpVtbl->Release(This->cur_vs);   /* the real device holds what it has bound */
+    This->cur_vs = pShader; This->dirty = 1;
+    LeaveCriticalSection(&This->cs);
+    return D3D_OK;                           /* given to the real device at the next draw (stages_apply) */
+}
+static HRESULT STDMETHODCALLTYPE DV_GetVertexShader(GDEV9 *This, IDirect3DVertexShader9 **ppShader)
+{
+    if (!This->stages_on) return This->real->lpVtbl->GetVertexShader(This->real, ppShader);
+    if (!ppShader) return D3DERR_INVALIDCALL;
+    EnterCriticalSection(&This->cs);
+    if ((*ppShader = This->cur_vs) != NULL) (*ppShader)->lpVtbl->AddRef(*ppShader);
+    LeaveCriticalSection(&This->cs);
+    return D3D_OK;
 }
 static PSMAP *ps_note(GDEV9 *This, IDirect3DPixelShader9 *ps, unsigned flags, int entry)
 {
     int i, k;
     EnterCriticalSection(&This->cs);
     for (i = 0; i < This->nmap; i++) if (This->map[i].ps == ps) break;   /* a released shader's address can come back */
-    if (i == This->nmap) { if (This->nmap < NPSMAP) This->nmap++; else i = NPSMAP - 1; }
+    if (i == This->nmap) {
+        if (This->nmap < NPSMAP) This->nmap++;
+        else {                               /* full: reuse a slot that is not the bound shader */
+            do i = (int)(This->evict++ % NPSMAP); while (&This->map[i] == This->curmap || This->map[i].ps == This->bound);
+        }
+    }
     for (k = 1; k < NVAR; k++) if (This->map[i].var[k]) { This->map[i].var[k]->lpVtbl->Release(This->map[i].var[k]); This->map[i].var[k] = NULL; }
     This->map[i].ps = ps; This->map[i].flags = flags; This->map[i].entry = entry; This->map[i].var[0] = ps;
     LeaveCriticalSection(&This->cs);
@@ -432,8 +533,7 @@ static void ps_bind_variant(GDEV9 *This)
 static HRESULT ps_upload(GDEV9 *This, UINT start, UINT count)
 {
     float t[8][4]; UINT i, end;
-    if ((This->real_ps & 0xFFFF) >= 0x0200)
-        return This->real->lpVtbl->SetPixelShaderConstantF(This->real, start, This->pc[start], count);
+    if (!This->xlate) return This->real->lpVtbl->SetPixelShaderConstantF(This->real, start, This->pc[start], count);
     if (start >= 8) return D3D_OK;                      /* ps_1_4 hardware has c0..c7; the translations use no more */
     end = start + count > 8 ? 8 : start + count;
     for (i = start; i < end; i++) {
@@ -445,7 +545,9 @@ static HRESULT ps_upload(GDEV9 *This, UINT start, UINT count)
 static HRESULT STDMETHODCALLTYPE DV_CreatePixelShader(GDEV9 *This, CONST DWORD *pFunction, IDirect3DPixelShader9 **ppShader)
 {
     HRESULT hr = This->real->lpVtbl->CreatePixelShader(This->real, pFunction, ppShader);
-    DWORD n = shader_len(pFunction), h = n ? shader_hash(pFunction, n) : 0; int i;
+    DWORD n, h; int i;
+    if (!This->xlate) return hr;
+    n = shader_len(pFunction); h = n ? shader_hash(pFunction, n) : 0;
     log_shader("pixel shader", pFunction, hr);
     if (SUCCEEDED(hr)) { if (ppShader && *ppShader) ps_note(This, *ppShader, 0, -1); return hr; }
     if (!n || !ppShader) return hr;
@@ -464,8 +566,11 @@ static HRESULT STDMETHODCALLTYPE DV_SetPixelShader(GDEV9 *This, IDirect3DPixelSh
 {
     HRESULT hr = This->real->lpVtbl->SetPixelShader(This->real, pShader);
     unsigned f = 0; int i; PSMAP *m = NULL;
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr) || !This->xlate || This->recording) return hr;
     EnterCriticalSection(&This->cs);
+    if (pShader) pShader->lpVtbl->AddRef(pShader);
+    if (This->cur_ps) This->cur_ps->lpVtbl->Release(This->cur_ps);
+    This->cur_ps = pShader;
     This->bound = pShader;
     if (pShader) for (i = 0; i < This->nmap; i++) if (This->map[i].ps == pShader) { m = &This->map[i]; f = m->flags; break; }
     This->curmap = (m && m->entry >= 0) ? m : NULL;
@@ -502,6 +607,10 @@ static void stages_apply(GDEV9 *This)
         for (p = 0; p < 4; p++) if (st[p] >= 0) from[(int)st[p]] = (signed char)p;
         if (st[3] == 4 && (This->curmap->flags & PS14_SCALE_C1_C3)) ycbcr_mask_check(This);
     } else for (p = 0; p < NSTAGE; p++) from[p] = (signed char)p;
+    {   IDirect3DVertexShader9 *v = This->cur_vs, *tw = This->curmap ? vs_twin(This, v) : NULL;
+        if (tw) v = tw;                     /* translated pixel shader: the per-stage coordinate twin */
+        if (v != This->bound_vs) { This->real->lpVtbl->SetVertexShader(This->real, v); This->bound_vs = v; } }
+    ps_bind_variant(This);
     for (p = 0; p < NSTAGE; p++) {
         IDirect3DBaseTexture9 *w = from[p] >= 0 ? This->ltex[(int)from[p]] : NULL;
         if (w != This->ptex[p]) { This->real->lpVtbl->SetTexture(This->real, p, w); This->ptex[p] = w; }
@@ -511,6 +620,55 @@ static void stages_apply(GDEV9 *This)
         }
     }
     This->dirty = 0;
+}
+/* the program's own state on the hardware stages, as it set it (before a state block captures; cs held) */
+static void stages_identity(GDEV9 *This)
+{
+    int p, t; IDirect3DPixelShader9 *ps = This->cur_ps;
+    for (p = 0; p < NSTAGE; p++) {
+        if (This->ltex[p] != This->ptex[p]) { This->real->lpVtbl->SetTexture(This->real, p, This->ltex[p]); This->ptex[p] = This->ltex[p]; }
+        for (t = 1; t < NSAMP; t++) if (This->psamp[p][t] != This->lsamp[p][t]) {
+            This->real->lpVtbl->SetSamplerState(This->real, p, (D3DSAMPLERSTATETYPE)t, This->lsamp[p][t]); This->psamp[p][t] = This->lsamp[p][t]; }
+    }
+    if (This->cur_vs != This->bound_vs) { This->real->lpVtbl->SetVertexShader(This->real, This->cur_vs); This->bound_vs = This->cur_vs; }
+    if (ps != This->bound) { This->real->lpVtbl->SetPixelShader(This->real, ps); This->bound = ps; }
+    This->real->lpVtbl->SetPixelShaderConstantF(This->real, 0, This->pc[0], 8);   /* the program's values, unscaled */
+    This->dirty = 1;                         /* the translation's layout again at the next draw */
+}
+/* after a state block was applied: take the stages, samplers and shaders from the real device (cs held) */
+static void stages_resync(GDEV9 *This)
+{
+    int p, t, i; IDirect3DPixelShader9 *ps = NULL; IDirect3DVertexShader9 *vs = NULL;
+    for (p = 0; p < NSTAGE; p++) {
+        IDirect3DBaseTexture9 *tx = NULL;
+        This->real->lpVtbl->GetTexture(This->real, p, &tx);              /* the reference becomes ltex's */
+        if (This->ltex[p]) This->ltex[p]->lpVtbl->Release(This->ltex[p]);
+        This->ltex[p] = This->ptex[p] = tx;
+        for (t = 1; t < NSAMP; t++) { DWORD v = 0; This->real->lpVtbl->GetSamplerState(This->real, p, (D3DSAMPLERSTATETYPE)t, &v); This->lsamp[p][t] = This->psamp[p][t] = v; }
+    }
+    This->l8stages = 0;
+    for (p = 0; p < 4; p++) if (This->ltex[p] && is_sub(This, This->ltex[p])) This->l8stages |= 1u << p;
+    This->real->lpVtbl->GetPixelShader(This->real, &ps);
+    This->bound = ps; This->curmap = NULL; This->cur = 0;
+    if (This->cur_ps) { This->cur_ps->lpVtbl->Release(This->cur_ps); This->cur_ps = NULL; }
+    if (ps) {
+        IDirect3DPixelShader9 *prog = ps;
+        for (i = 0; i < This->nmap; i++) {
+            int k; PSMAP *m = &This->map[i];
+            for (k = 0; k < NVAR; k++) if (m->var[k] == ps) break;
+            if (k < NVAR || m->ps == ps) { if (m->entry >= 0) This->curmap = m; This->cur = m->flags; prog = m->ps; break; }
+        }
+        prog->lpVtbl->AddRef(prog); This->cur_ps = prog;
+        ps->lpVtbl->Release(ps);
+    }
+    This->real->lpVtbl->GetVertexShader(This->real, &vs);
+    if (This->cur_vs) This->cur_vs->lpVtbl->Release(This->cur_vs);
+    This->bound_vs = This->cur_vs = vs;      /* GetVertexShader's reference becomes cur_vs's */
+    if (vs) for (i = 0; i < This->nvmap; i++) if (This->vmap[i].twin == vs) {
+        This->cur_vs = This->vmap[i].vs; This->cur_vs->lpVtbl->AddRef(This->cur_vs); vs->lpVtbl->Release(vs); break; }
+    This->real->lpVtbl->GetPixelShaderConstantF(This->real, 0, This->pc[0], 8);   /* as captured/recorded: unscaled */
+    ps_upload(This, 0, 8);                   /* c0..c7 with the bound shader's scaling */
+    This->dirty = 1;
 }
 static void STAGES_FOR_DRAW(GDEV9 *This)
 {
@@ -543,9 +701,110 @@ static HRESULT STDMETHODCALLTYPE DV_DrawIndexedPrimitiveUP(GDEV9 *This, D3DPRIMI
     return This->real->lpVtbl->DrawIndexedPrimitiveUP(This->real, t, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat,
                                                       pVertexStreamZeroData, VertexStreamZeroStride);
 }
+static HRESULT STDMETHODCALLTYPE DV_DrawRectPatch(GDEV9 *This, UINT Handle, CONST float *pNumSegs, CONST D3DRECTPATCH_INFO *pRectPatchInfo)
+{
+    STAGES_FOR_DRAW(This);
+    return This->real->lpVtbl->DrawRectPatch(This->real, Handle, pNumSegs, pRectPatchInfo);
+}
+static HRESULT STDMETHODCALLTYPE DV_DrawTriPatch(GDEV9 *This, UINT Handle, CONST float *pNumSegs, CONST D3DTRIPATCH_INFO *pTriPatchInfo)
+{
+    STAGES_FOR_DRAW(This);
+    return This->real->lpVtbl->DrawTriPatch(This->real, Handle, pNumSegs, pTriPatchInfo);
+}
+static HRESULT STDMETHODCALLTYPE DV_ProcessVertices(GDEV9 *This, UINT SrcStartIndex, UINT DestIndex, UINT VertexCount,
+    IDirect3DVertexBuffer9 *pDestBuffer, IDirect3DVertexDeclaration9 *pVertexDecl, DWORD Flags)
+{
+    if (This->stages_on) {                   /* the program's own vertex shader (not the twin) */
+        EnterCriticalSection(&This->cs);
+        if (This->cur_vs != This->bound_vs) { This->real->lpVtbl->SetVertexShader(This->real, This->cur_vs); This->bound_vs = This->cur_vs; This->dirty = 1; }
+        LeaveCriticalSection(&This->cs);
+    }
+    return This->real->lpVtbl->ProcessVertices(This->real, SrcStartIndex, DestIndex, VertexCount, pDestBuffer, pVertexDecl, Flags);
+}
+static HRESULT STDMETHODCALLTYPE DV_ValidateDevice(GDEV9 *This, DWORD *pNumPasses)
+{
+    STAGES_FOR_DRAW(This);                   /* validate what the next draw will use */
+    return This->real->lpVtbl->ValidateDevice(This->real, pNumPasses);
+}
+/* ---- state blocks: wrapped so that Capture records, and Apply restores, the program's own stage state */
+typedef struct GSB { const IDirect3DStateBlock9Vtbl *lpVtbl; IDirect3DStateBlock9 *real; LONG ref; GDEV9 *dev; } GSB;
+static HRESULT STDMETHODCALLTYPE SB_QueryInterface(GSB *This, REFIID riid, void **ppv)
+{
+    if (!ppv) return E_POINTER;
+    if (same_iid(riid, &IID_IUnknown) || same_iid(riid, &IID_IDirect3DStateBlock9)) { *ppv = This; InterlockedIncrement(&This->ref); return S_OK; }
+    *ppv = NULL; return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE SB_AddRef(GSB *This) { return (ULONG)InterlockedIncrement(&This->ref); }
+static ULONG STDMETHODCALLTYPE SB_Release(GSB *This)
+{
+    LONG r = InterlockedDecrement(&This->ref);
+    if (!r) { GDEV9 *d = This->dev; This->real->lpVtbl->Release(This->real); HeapFree(GetProcessHeap(), 0, This); DV_Release(d); }
+    return (ULONG)r;
+}
+static HRESULT STDMETHODCALLTYPE SB_GetDevice(GSB *This, IDirect3DDevice9 **ppDevice)
+{
+    if (!ppDevice) return D3DERR_INVALIDCALL;
+    InterlockedIncrement(&This->dev->ref); *ppDevice = (IDirect3DDevice9 *)This->dev;
+    return D3D_OK;
+}
+static HRESULT STDMETHODCALLTYPE SB_Capture(GSB *This)
+{
+    HRESULT hr; GDEV9 *d = This->dev;
+    EnterCriticalSection(&d->cs); stages_identity(d); hr = This->real->lpVtbl->Capture(This->real); ps_upload(d, 0, 8); LeaveCriticalSection(&d->cs);
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE SB_Apply(GSB *This)
+{
+    HRESULT hr; GDEV9 *d = This->dev;
+    EnterCriticalSection(&d->cs); stages_identity(d); hr = This->real->lpVtbl->Apply(This->real); stages_resync(d); LeaveCriticalSection(&d->cs);
+    return hr;
+}
+static const IDirect3DStateBlock9Vtbl SB_vtbl = {
+    (void *)SB_QueryInterface, (void *)SB_AddRef, (void *)SB_Release, (void *)SB_GetDevice, (void *)SB_Capture, (void *)SB_Apply };
+static IDirect3DStateBlock9 *sb_wrap(GDEV9 *d, IDirect3DStateBlock9 *real)
+{
+    GSB *w;
+    if (!real) return NULL;
+    if (!(w = (GSB *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*w)))) return real;   /* unwrapped: as before */
+    w->lpVtbl = &SB_vtbl; w->real = real; w->ref = 1; w->dev = d; InterlockedIncrement(&d->ref);
+    return (IDirect3DStateBlock9 *)w;
+}
+static HRESULT STDMETHODCALLTYPE DV_CreateStateBlock(GDEV9 *This, D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9 **ppSB)
+{
+    HRESULT hr;
+    if (!This->stages_on) return This->real->lpVtbl->CreateStateBlock(This->real, Type, ppSB);
+    EnterCriticalSection(&This->cs); stages_identity(This); hr = This->real->lpVtbl->CreateStateBlock(This->real, Type, ppSB); ps_upload(This, 0, 8);
+    LeaveCriticalSection(&This->cs);
+    if (SUCCEEDED(hr) && ppSB) *ppSB = sb_wrap(This, *ppSB);
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_BeginStateBlock(GDEV9 *This)
+{
+    HRESULT hr = This->real->lpVtbl->BeginStateBlock(This->real);
+    if (SUCCEEDED(hr) && This->stages_on) This->recording = 1;
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_EndStateBlock(GDEV9 *This, IDirect3DStateBlock9 **ppSB)
+{
+    HRESULT hr = This->real->lpVtbl->EndStateBlock(This->real, ppSB);
+    if (!This->stages_on) return hr;
+    This->recording = 0;
+    if (SUCCEEDED(hr) && ppSB) *ppSB = sb_wrap(This, *ppSB);
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE DV_GetPixelShaderConstantF(GDEV9 *This, UINT StartRegister, float *pConstantData, UINT Vector4fCount)
+{
+    UINT i;
+    if (!This->xlate) return This->real->lpVtbl->GetPixelShaderConstantF(This->real, StartRegister, pConstantData, Vector4fCount);
+    if (!pConstantData || StartRegister >= 32 || Vector4fCount > 32 - StartRegister) return D3DERR_INVALIDCALL;
+    EnterCriticalSection(&This->cs);         /* the program's values (the hardware's are scaled / only c0..c7) */
+    for (i = 0; i < 4 * Vector4fCount; i++) pConstantData[i] = This->pc[StartRegister + i / 4][i % 4];
+    LeaveCriticalSection(&This->cs);
+    return D3D_OK;
+}
 static HRESULT STDMETHODCALLTYPE DV_SetSamplerState(GDEV9 *This, DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value)
 {
-    if (!This->stages_on || Sampler >= NSTAGE || (DWORD)Type < 1 || (DWORD)Type >= NSAMP)
+    if (!This->stages_on || This->recording || Sampler >= NSTAGE || (DWORD)Type < 1 || (DWORD)Type >= NSAMP)
         return This->real->lpVtbl->SetSamplerState(This->real, Sampler, Type, Value);
     EnterCriticalSection(&This->cs); This->lsamp[Sampler][Type] = Value; This->dirty = 1; LeaveCriticalSection(&This->cs);
     return D3D_OK;
@@ -583,7 +842,13 @@ static HRESULT STDMETHODCALLTYPE DV_Reset(GDEV9 *This, D3DPRESENT_PARAMETERS *pP
     for (st = 0; st < NSTAGE; st++) for (ty = 1; ty < NSAMP; ty++) {
         DWORD v = 0; This->real->lpVtbl->GetSamplerState(This->real, st, (D3DSAMPLERSTATETYPE)ty, &v); This->lsamp[st][ty] = This->psamp[st][ty] = v;
     }
-    if (SUCCEEDED(hr)) { This->curmap = NULL; This->bound = NULL; This->cur = 0; }    /* the pixel shader is unbound too */
+    if (SUCCEEDED(hr)) {                     /* shaders unbound and constants zero too */
+        int r, c;
+        This->curmap = NULL; This->bound = NULL; This->cur = 0; This->bound_vs = NULL;
+        if (This->cur_vs) { This->cur_vs->lpVtbl->Release(This->cur_vs); This->cur_vs = NULL; }
+        if (This->cur_ps) { This->cur_ps->lpVtbl->Release(This->cur_ps); This->cur_ps = NULL; }
+        for (r = 0; r < 32; r++) for (c = 0; c < 4; c++) This->pc[r][c] = 0.0f;
+    }
     This->dirty = 1;
     LeaveCriticalSection(&This->cs);
     return hr;
@@ -615,34 +880,28 @@ static HRESULT STDMETHODCALLTYPE DV_CreateTexture(GDEV9 *This, UINT Width, UINT 
 }
 static HRESULT STDMETHODCALLTYPE DV_SetTexture(GDEV9 *This, DWORD Stage, IDirect3DBaseTexture9 *pTexture)
 {
-    HRESULT hr = D3D_OK;
-    if (!This->stages_on || Stage >= NSTAGE) hr = This->real->lpVtbl->SetTexture(This->real, Stage, pTexture);
-    if (SUCCEEDED(hr) && Stage < NSTAGE) {
-        unsigned was;
-        EnterCriticalSection(&This->cs);
-        if (This->stages_on) {                  /* bound on the hardware at the next draw (stages_apply) */
-            IDirect3DBaseTexture9 *old = This->ltex[Stage];
-            if (pTexture) pTexture->lpVtbl->AddRef(pTexture);
-            This->ltex[Stage] = pTexture; This->dirty = 1;
-            if (old) old->lpVtbl->Release(old);
-        }
-        if (Stage < 4) {
-            unsigned bit = 1u << Stage;
-            was = This->l8stages;
-            if (pTexture && is_sub(This, pTexture)) This->l8stages |= bit; else This->l8stages &= ~bit;
-            if (was != This->l8stages) ps_bind_variant(This);
-        }
-        LeaveCriticalSection(&This->cs);
+    IDirect3DBaseTexture9 *old;
+    if (!This->stages_on || Stage >= NSTAGE || This->recording) return This->real->lpVtbl->SetTexture(This->real, Stage, pTexture);
+    EnterCriticalSection(&This->cs);            /* bound on the hardware at the next draw (stages_apply) */
+    old = This->ltex[Stage];
+    if (pTexture) pTexture->lpVtbl->AddRef(pTexture);
+    This->ltex[Stage] = pTexture; This->dirty = 1;
+    if (old) old->lpVtbl->Release(old);
+    if (Stage < 4) {
+        unsigned bit = 1u << Stage, was = This->l8stages;
+        if (pTexture && is_sub(This, pTexture)) This->l8stages |= bit; else This->l8stages &= ~bit;
+        if (was != This->l8stages) ps_bind_variant(This);
     }
-    return hr;
+    LeaveCriticalSection(&This->cs);
+    return D3D_OK;
 }
 static HRESULT STDMETHODCALLTYPE DV_SetPixelShaderConstantF(GDEV9 *This, UINT StartRegister, CONST float *pConstantData, UINT Vector4fCount)
 {
     HRESULT hr; UINT i;
     if (!pConstantData) return D3DERR_INVALIDCALL;
-    if ((This->real_ps & 0xFFFF) >= 0x0200)               /* real shader 2.0 hardware: nothing to adapt */
+    if (!This->xlate || This->recording)    /* nothing to adapt (pass-through, shader 2.0 hardware, state block recording) */
         return This->real->lpVtbl->SetPixelShaderConstantF(This->real, StartRegister, pConstantData, Vector4fCount);
-    if (StartRegister + Vector4fCount > 32) return D3DERR_INVALIDCALL;   /* ps_2_0 has c0..c31 */
+    if (StartRegister >= 32 || Vector4fCount > 32 - StartRegister) return D3DERR_INVALIDCALL;   /* ps_2_0 has c0..c31 */
     EnterCriticalSection(&This->cs);
     for (i = 0; i < Vector4fCount; i++) {
         This->pc[StartRegister + i][0] = pConstantData[4 * i];     This->pc[StartRegister + i][1] = pConstantData[4 * i + 1];
@@ -683,7 +942,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
     (void)res;
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = inst; DisableThreadLibraryCalls(inst);
-        InitializeCriticalSection(&g_lcs); log_open();
+        InitializeCriticalSection(&g_lcs); program_check();
+        if (g_active) log_open();            /* other programs: pure forwarding, no log */
     } else if (reason == DLL_PROCESS_DETACH) {
         if (g_log != INVALID_HANDLE_VALUE) {
             lputs("process detach\r\n");
