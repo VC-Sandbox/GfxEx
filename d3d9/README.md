@@ -74,3 +74,30 @@ it gets the real d3d9.dll unchanged, without a log. For listed programs on hardw
 - vertex processing is forced to software only when the hardware lacks vertex shader 2.0;
 - each vertex shader also gets a twin with per-stage coordinates. The twin is bound only while a translated pixel
   shader is bound, and the program's own shader is used otherwise.
+
+## Phase 3 result (2026-12-20, same PC)
+
+- **Stability:**
+  - Mypal 78 ran `stab.html` for 30 minutes: all six clips in turn, 38 switches, page scrolling.
+  - 37,203 frames, no crash, no errors.
+  - Committed memory flat (236-239 MB) and back to the baseline after closing.
+- **CPU:** Windows 98's CPU-load counter (KEXPROF, 60 s of the 480p H.264 clip) averaged:
+  - GPU compositing: 39-52%;
+  - Basic (CPU) compositing: 89-92%.
+
+  Gecko's Compositor thread did most of the CPU-mode work: scaling, YUV->RGB, GDI blits.
+- **Dropped frames, 3 clean runs per mode (about 1200 frames per clip):**
+
+| Clip | GPU (D3D9 layer) | Basic (CPU) |
+|---|---|---|
+| H.264 360p | 201, 199 | 345, 220 |
+| H.264 480p | 172, 218, 193 | 222, 413, 265 |
+| H.264 720p | 486, 435, 413 (real time) | 510, 467, 593 (fell behind in 2 of 3) |
+| VP9 360p | 213, 159, 180 | 44, 41, 263 |
+| VP9 480p | 355, 460, 395 | 132, 137, 438 |
+
+  With GPU compositing the CPU is half idle, yet frames still drop, and VP9 usually drops more than in Basic mode.
+  So the GPU path waits on something other than the CPU, probably per-frame plane uploads or Present. Not
+  investigated yet.
+- **Shutdown:** Mypal 78 sometimes does not finish closing; Gecko's shutdown terminator ends it. This happens with
+  the layer off too (2 of 5 closes off, 1 of 5 on), so it is not caused by the layer.
