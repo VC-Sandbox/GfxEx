@@ -25,7 +25,7 @@ what was measured and why the design looks the way it does.
 
 ## 2a. Route B (chosen first, 2026-12-19): a d3d9.dll layer for Mypal 78's Direct3D 9 compositor
 
-Mypal 78 (Firefox ESR 78 base) has a Direct3D 9 compositor and tries it **by default** (no prefs). On the test PC with
+Mypal 78 (Firefox ESR 78 base) has a Direct3D 9 compositor and tries it **by default** (no prefs). On the real PC with
 DirectX 6.1 it failed at "[D3D9] Failed to load symbols" (no d3d9.dll). After installing DirectX 9.0c (December 2006
 redistributable, the last one for Windows 98) and restarting, it fails at exactly one place:
 "[D3D9] insufficient capabilities".

@@ -17,7 +17,7 @@ Stages (design: [../docs/DESIGN.md section 2a](../docs/DESIGN.md)):
 - **Gate:** about:support shows the Direct3D 9 compositor; pages and video draw correctly; 30 minutes stable; a
   profile shows the compositor's CPU share gone.
 
-## Stage 1 result (2026-12-19, Test PC, Mobility Radeon 9000, Windows 98 SE + KernelEx-NG D3D9Layer)
+## Stage 1 result (2026-12-19, a real Windows 98 SE PC, Mobility Radeon 9000, KernelEx-NG D3D9Layer)
 
 `gfxd3d9.dll` (stage 1: forward everything, report VS/PS 2.0, software vertex processing, log shaders) works:
 - the layer gets loaded for modern programs (bare name and SYSTEM path), loads the real SYSTEM\D3D9.DLL itself, and
