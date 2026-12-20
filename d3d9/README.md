@@ -112,5 +112,19 @@ it gets the real d3d9.dll unchanged, without a log. For listed programs on hardw
 
   So the stutter with these clips comes from the audio path on Windows 98, not from video compositing. With that
   out of the way, GPU compositing makes 720p H.264 nearly smooth, and halves the drops of 480p VP9.
+
+  Re-measured WITH audio after the KernelEx-NG audio fix (branch `mypal-audio`: the SoundMAX driver needs about
+  200 ms queued to play at full rate; Gecko's audio clock position is now exact). Original clips, sound on, 1202 frames:
+
+| Clip, with audio | GPU (D3D9 layer) | Basic (CPU) |
+|---|---|---|
+| H.264 360p | 0 dropped, 40.7 s | 2 dropped, 40.4 s |
+| H.264 480p | 1 dropped, 40.3 s | 0 dropped, 40.4 s |
+| H.264 720p | 157 dropped, 40.6 s | 605 dropped, still playing at 35.8 s of 40 after 74 s (slower than real time) |
+| VP9 360p | 5 dropped, 40.3 s | 34 dropped, 43.8 s |
+| VP9 480p | 366 dropped, 40.7 s | 424 dropped, still playing at 39.5 s after 74 s |
+
+  With the audio fix, every clip plays in real time with the layer; without it, 720p H.264 and 480p VP9 fall behind.
+  720p H.264 (13% dropped) and 480p VP9 (30%) are limited by the 1.6 GHz CPU decoding them, not by compositing.
 - **Shutdown:** Mypal 78 sometimes does not finish closing; Gecko's shutdown terminator ends it. This happens with
   the layer off too (2 of 5 closes off, 1 of 5 on), so it is not caused by the layer.
