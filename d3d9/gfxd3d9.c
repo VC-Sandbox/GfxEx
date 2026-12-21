@@ -53,6 +53,8 @@ typedef struct GDEV9 {
     int a8_ok;                      /* 1 = the card has A8 textures; 0 = A8 requests get L8 stand-ins */
     void *sub[NSUB]; int nsub;      /* textures that are L8 stand-ins for A8 */
     unsigned l8stages;              /* bit n: stage n holds a stand-in (stages 0..3) */
+    int np_seen;                    /* 1 = a non-power-of-two (NPOT) texture was read since the device was made or reset (scale_reset) */
+    IDirect3DTexture9 *rs_tex; IDirect3DPixelShader9 *rs_ps; int rs_failed;    /* scale_reset's own */
     int use_alt;                    /* 1 = the bound YCbCr + mask shader draws with its PS14_ALT layout (mask wider or higher than Y) */
     PSMAP *curmap;                  /* map entry of the bound translated shader, or NULL */
     IDirect3DPixelShader9 *bound;   /* the variant last given to the real device */
@@ -430,6 +432,8 @@ static ULONG STDMETHODCALLTYPE DV_Release(GDEV9 *This)
             if (This->map[i].alt[k]) This->map[i].alt[k]->lpVtbl->Release(This->map[i].alt[k]); }
         for (i = 0; i < NSTAGE; i++) if (This->ltex[i]) This->ltex[i]->lpVtbl->Release(This->ltex[i]);
         for (i = 0; i < This->nvmap; i++) if (This->vmap[i].twin) This->vmap[i].twin->lpVtbl->Release(This->vmap[i].twin);
+        if (This->rs_tex) This->rs_tex->lpVtbl->Release(This->rs_tex);
+        if (This->rs_ps) This->rs_ps->lpVtbl->Release(This->rs_ps);
         if (This->cur_vs) This->cur_vs->lpVtbl->Release(This->cur_vs);
         if (This->cur_ps) This->cur_ps->lpVtbl->Release(This->cur_ps);
         This->real->lpVtbl->Release(This->real); DeleteCriticalSection(&This->cs); HeapFree(GetProcessHeap(), 0, This);
@@ -661,9 +665,54 @@ static int ycbcr_mask_alt(GDEV9 *This)
                 dm.Width, dm.Height, dy.Width, dy.Height);
     return !fits;
 }
+static int tex_npot(IDirect3DBaseTexture9 *b)
+{
+    D3DSURFACE_DESC d;
+    if (!b || b->lpVtbl->GetType(b) != D3DRTYPE_TEXTURE || FAILED(((IDirect3DTexture9 *)b)->lpVtbl->GetLevelDesc((IDirect3DTexture9 *)b, 0, &d))) return 0;
+    return npot(d.Width) || npot(d.Height);
+}
+/* ATI's Windows 98 driver multiplies the coordinates of NPOT textures by their size, and sets that scale for other stages of
+ * the parity class too. It takes the scale back only on a stage whose texture was NPOT in the draw just before; a
+ * power-of-two texture on a stage no shader read in between keeps it and shows its edge texels as lines (tiletest: 32 of
+ * 676 pairs of draws; seen as black and white stripes in 512x512 page tiles after a masked draw). Binding NULL, other
+ * textures, shaders or sampler states does not help. So, just before every draw that reads a power-of-two texture: one 2x2
+ * pixel triangle with colour and depth writes off that reads a small NPOT texture on all six stages. Every such draw, not
+ * only those that need it: the runtime may drop an off-screen draw, so the layer cannot know what the driver saw last. About
+ * 20 a frame in Mypal, no measurable time (cs held) */
+static void scale_reset(GDEV9 *This)
+{
+    static const DWORD PS[] = { 0xFFFF0104,                                                     /* ps_1_4 */
+        0x42, 0x800F0000, 0xB0E40000, 0x42, 0x800F0001, 0xB0E40001, 0x42, 0x800F0002, 0xB0E40002,       /* texld rN, tN */
+        0x42, 0x800F0003, 0xB0E40003, 0x42, 0x800F0004, 0xB0E40004, 0x42, 0x800F0005, 0xB0E40005,
+        0x02, 0x800F0000, 0x80E40000, 0x80E40001, 0x02, 0x800F0000, 0x80E40000, 0x80E40002,             /* add r0, r0, rN */
+        0x02, 0x800F0000, 0x80E40000, 0x80E40003, 0x02, 0x800F0000, 0x80E40000, 0x80E40004,
+        0x02, 0x800F0000, 0x80E40000, 0x80E40005, 0x0000FFFF };
+    float V[3][16] = { { 0, 0, 0, 1 }, { 2, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0 }, { 0, 2, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 } };
+    static const D3DRENDERSTATETYPE RS[] = { D3DRS_COLORWRITEENABLE, D3DRS_ZWRITEENABLE, D3DRS_SCISSORTESTENABLE, D3DRS_CULLMODE, D3DRS_FILLMODE, D3DRS_STENCILENABLE };
+    static const DWORD RV[] = { 0, FALSE, FALSE, D3DCULL_NONE, D3DFILL_SOLID, FALSE };
+    IDirect3DDevice9 *r = This->real; IDirect3DVertexDeclaration9 *vd = NULL; IDirect3DVertexBuffer9 *vb = NULL; UINT off = 0, stride = 0;
+    DWORD old[sizeof(RS) / sizeof(RS[0])]; D3DVIEWPORT9 vp; int p; HRESULT hr;
+    if (This->rs_failed) return;
+    if (!This->rs_ps) {
+        if (FAILED(hr = r->lpVtbl->CreateTexture(r, 12, 12, 1, 0, D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &This->rs_tex, NULL)) ||
+            FAILED(hr = r->lpVtbl->CreatePixelShader(r, PS, &This->rs_ps))) {
+            lprintf("coordinate scale reset: cannot create its objects, hr %08lx\r\n", (DWORD)hr); This->rs_failed = 1; return; }
+        lprintf("coordinate scale reset in use\r\n");
+    }
+    r->lpVtbl->GetVertexDeclaration(r, &vd); r->lpVtbl->GetStreamSource(r, 0, &vb, &off, &stride); r->lpVtbl->GetViewport(r, &vp);
+    for (p = 0; p < 3; p++) { V[p][0] += vp.X; V[p][1] += vp.Y; }    /* inside the program's viewport: changing it makes the driver lose the next draw's scissor */
+    for (p = 0; p < (int)(sizeof(RS) / sizeof(RS[0])); p++) { r->lpVtbl->GetRenderState(r, RS[p], &old[p]); r->lpVtbl->SetRenderState(r, RS[p], RV[p]); }
+    r->lpVtbl->SetVertexShader(r, NULL); r->lpVtbl->SetPixelShader(r, This->rs_ps); r->lpVtbl->SetFVF(r, D3DFVF_XYZRHW | D3DFVF_TEX6);
+    for (p = 0; p < 6; p++) { r->lpVtbl->SetTexture(r, p, (IDirect3DBaseTexture9 *)This->rs_tex); This->ptex[p] = (IDirect3DBaseTexture9 *)This->rs_tex; }
+    r->lpVtbl->DrawPrimitiveUP(r, D3DPT_TRIANGLELIST, 1, V, sizeof V[0]);      /* empties stream 0 */
+    r->lpVtbl->SetVertexDeclaration(r, vd); if (vd) vd->lpVtbl->Release(vd);
+    r->lpVtbl->SetStreamSource(r, 0, vb, off, stride); if (vb) vb->lpVtbl->Release(vb);
+    for (p = 0; p < (int)(sizeof(RS) / sizeof(RS[0])); p++) r->lpVtbl->SetRenderState(r, RS[p], old[p]);
+    r->lpVtbl->SetVertexShader(r, This->bound_vs); r->lpVtbl->SetPixelShader(r, This->bound);
+}
 /* put the program's textures and sampler states on the hardware stages the bound shader samples them on: a
  * translation's layout (gecko_ps14.h), with its unused stages empty; otherwise stage n on stage n (cs held) */
-static void stages_apply(GDEV9 *This)
+static void stages_apply(GDEV9 *This, int in_draw)
 {
     signed char from[NSTAGE]; int p, t;
     This->use_alt = 0;
@@ -677,6 +726,11 @@ static void stages_apply(GDEV9 *This)
         if (tw) v = tw;                     /* translated pixel shader: the per-stage coordinate twin */
         if (v != This->bound_vs) { This->real->lpVtbl->SetVertexShader(This->real, v); This->bound_vs = v; } }
     ps_bind_variant(This);
+    if (This->curmap) {
+        int pot = 0;
+        for (p = 0; p < 6; p++) if (from[p] >= 0 && This->ltex[(int)from[p]]) { if (tex_npot(This->ltex[(int)from[p]])) This->np_seen = 1; else pot = 1; }
+        if (pot && This->np_seen && in_draw) scale_reset(This);
+    } else This->np_seen = 1;                /* the program's own shaders: not followed */
     for (p = 0; p < NSTAGE; p++) {
         IDirect3DBaseTexture9 *w = from[p] >= 0 ? This->ltex[(int)from[p]] : NULL;
         if (w != This->ptex[p]) { This->real->lpVtbl->SetTexture(This->real, p, w); This->ptex[p] = w; }
@@ -715,7 +769,7 @@ static void stages_resync(GDEV9 *This)
     This->l8stages = 0;
     for (p = 0; p < 4; p++) if (This->ltex[p] && is_sub(This, This->ltex[p])) This->l8stages |= 1u << p;
     This->real->lpVtbl->GetPixelShader(This->real, &ps);
-    This->bound = ps; This->curmap = NULL; This->cur = 0; This->use_alt = 0;
+    This->bound = ps; This->curmap = NULL; This->cur = 0; This->use_alt = 0; This->np_seen = 1;
     if (This->cur_ps) { This->cur_ps->lpVtbl->Release(This->cur_ps); This->cur_ps = NULL; }
     if (ps) {
         IDirect3DPixelShader9 *prog = ps;
@@ -742,7 +796,7 @@ static void STAGES_FOR_DRAW(GDEV9 *This)
     if (!This->stages_on) return;
     t0 = g_stats ? qpc() : 0;
     EnterCriticalSection(&This->cs);
-    if (This->dirty) stages_apply(This);
+    if (This->dirty) stages_apply(This, 1);
     LeaveCriticalSection(&This->cs);
     if (g_stats) st_add(ST_APPLY, t0);
 }
@@ -798,7 +852,11 @@ static HRESULT STDMETHODCALLTYPE DV_ProcessVertices(GDEV9 *This, UINT SrcStartIn
 }
 static HRESULT STDMETHODCALLTYPE DV_ValidateDevice(GDEV9 *This, DWORD *pNumPasses)
 {
-    STAGES_FOR_DRAW(This);                   /* validate what the next draw will use */
+    if (This->stages_on) {                   /* validate what the next draw will use; that draw sets it again, with scale_reset */
+        EnterCriticalSection(&This->cs);
+        if (This->dirty) { stages_apply(This, 0); This->dirty = 1; }
+        LeaveCriticalSection(&This->cs);
+    }
     return This->real->lpVtbl->ValidateDevice(This->real, pNumPasses);
 }
 /* ---- state blocks: wrapped so that Capture records, and Apply restores, the program's own stage state */
@@ -1092,7 +1150,7 @@ static HRESULT STDMETHODCALLTYPE DV_Reset(GDEV9 *This, D3DPRESENT_PARAMETERS *pP
     }
     if (SUCCEEDED(hr)) {                     /* shaders unbound and constants zero too */
         int r, c;
-        This->curmap = NULL; This->bound = NULL; This->cur = 0; This->use_alt = 0; This->bound_vs = NULL;
+        This->curmap = NULL; This->bound = NULL; This->cur = 0; This->use_alt = 0; This->bound_vs = NULL; This->np_seen = 0;
         if (This->cur_vs) { This->cur_vs->lpVtbl->Release(This->cur_vs); This->cur_vs = NULL; }
         if (This->cur_ps) { This->cur_ps->lpVtbl->Release(This->cur_ps); This->cur_ps = NULL; }
         for (r = 0; r < 32; r++) for (c = 0; c < 4; c++) This->pc[r][c] = 0.0f;
@@ -1117,7 +1175,7 @@ static HRESULT STDMETHODCALLTYPE DV_CreateTexture(GDEV9 *This, UINT Width, UINT 
     D3DPOOL Pool, IDirect3DTexture9 **ppTexture, HANDLE *pSharedHandle)
 {
     D3DFORMAT f = (Format == D3DFMT_A8 && !This->a8_ok) ? D3DFMT_L8 : Format;
-    HRESULT hr; int managed; D3DPOOL first;
+    HRESULT hr; int managed, in_managed; D3DPOOL first;
     /* A texture the program only fills and samples becomes a managed one: kept in system memory, brought to the card by
      * the runtime when drawn. Measured on a 32 MB Radeon 9000 at 1400x1050 (Windows 98 driver): non-power-of-two textures
      * only fit in the card's own memory, about 15 MB of it, never in AGP memory; D3DPOOL_DEFAULT ones stay there, so the
@@ -1130,16 +1188,18 @@ static HRESULT STDMETHODCALLTYPE DV_CreateTexture(GDEV9 *This, UINT Width, UINT 
     first = managed && can_update(f) > 1 ? D3DPOOL_MANAGED : Pool;
     TIMED(Pool == D3DPOOL_SYSTEMMEM ? ST_CTSYS : Pool == D3DPOOL_DEFAULT ? ST_CTDEF : ST_CTOTHER,
           This->real->lpVtbl->CreateTexture(This->real, Width, Height, Levels, Usage, f, first, ppTexture, pSharedHandle));
+    in_managed = managed && first == D3DPOOL_MANAGED;
     if (FAILED(hr) && managed) {
         static LONG n;
         if (InterlockedIncrement(&n) <= 20) lprintf("CreateTexture %ux%u format %lu in pool %u: hr %08lx, trying the other pool\r\n",
                                                    Width, Height, (DWORD)Format, (UINT)first, (DWORD)hr);
         TIMED(ST_CTDEF, This->real->lpVtbl->CreateTexture(This->real, Width, Height, Levels, Usage, f,
                                                          first == D3DPOOL_MANAGED ? Pool : D3DPOOL_MANAGED, ppTexture, NULL));
+        in_managed = !in_managed;
     }
     {   static LONG k; if (InterlockedIncrement(&k) <= 60 || FAILED(hr))
-        lprintf("CreateTexture %ux%u levels %u usage %08lx format %lu%s pool %u -> hr %08lx\r\n", Width, Height, Levels, Usage,
-                (DWORD)Format, f != Format ? " (as L8)" : "", (UINT)Pool, (DWORD)hr); }
+        lprintf("CreateTexture %ux%u levels %u usage %08lx format %lu%s pool %u%s -> hr %08lx\r\n", Width, Height, Levels, Usage,
+                (DWORD)Format, f != Format ? " (as L8)" : "", (UINT)Pool, in_managed ? " (as managed)" : "", (DWORD)hr); }
     if (SUCCEEDED(hr) && ppTexture && *ppTexture) {
         EnterCriticalSection(&This->cs); sub_note(This, *ppTexture, f != Format); LeaveCriticalSection(&This->cs);
     }

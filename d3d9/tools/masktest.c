@@ -1,6 +1,6 @@
 /* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
- * masktest <d3d9 layer dll> <YCbCr-with-mask ps_2_0 .bin> [out.txt] - two things YouTube made fail in Gecko's compositor:
+ * masktest <d3d9 layer dll> <YCbCr-with-mask ps_2_0 .bin> [out.txt] - three things YouTube made fail in Gecko's compositor:
  * 1. video planes drawn through a mask (rounded player corners) at several plane/mask sizes: 7 colour bars, the mask opaque
  *    in the upper left quarter; read back in every bar, and 8 pixels from both sides of the mask's edges;
  * 2. (argument 4: how many) more 512x512 textures in D3DPOOL_DEFAULT than the card's memory holds: all must be created, and each must

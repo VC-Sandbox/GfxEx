@@ -59,11 +59,18 @@ What the card needed besides the translation:
   - This is what made the video's luma wrong: the 640x360 Y plane on stage 0 was cut to the 320x180 size of Cr on stage 2.
   - The translations therefore sample on other stages: Cr on 3, onWhite on 2, masks on 5 (4 with solid colour and YCbCr). The layer
     keeps the program's texture and sampler-state bindings and puts them on those hardware stages at each draw,
-    leaving the stages a translation does not use empty. GetTexture and GetSamplerState return the program's values.
+    leaving the stages a translation does not use empty (not enough by itself, see the next point). GetTexture and GetSamplerState return the program's values.
   - A mask on YCbCr video comes in two layouts, chosen at each draw: one for a mask that fits inside the Y
     plane's size and one for a mask wider or higher than it (each chroma plane then shares its class with a larger
     texture). Known limit: when only one of mask and Y plane is POT, the picture is still wrong; the layer logs that
     once.
+- **An NPOT texture's coordinate scale can stay behind** (`tiletest`): the driver multiplies NPOT coordinates by the
+  texture's size and sets that scale for other stages of the class too. It takes it back only on a stage that read an
+  NPOT texture in the draw just before. A power-of-two texture on any other stage was sampled with the old scale: its
+  edge texels showed as black and white lines (512x512 page tiles after a masked draw, e.g. YouTube's sidebar; 32 of
+  676 pairs of draws). Unbinding or rebinding textures, shaders or sampler states does not clear it. Before every draw
+  that reads a power-of-two texture, the layer therefore draws one 2x2 pixel triangle with colour and depth writes off
+  that reads a 12x12 texture on all six stages. No measurable cost at about 20 a frame.
 - **NPOT masks must be read straight from a coordinate register** (`masktest`): copied into a register first
   (`texcrd`, then `texld rN, rN_dz`), an NPOT mask came out as one value for the whole picture. Video in a player with
   rounded corners, such as YouTube's, did not show at all in 0.1.0. The masks now use `texld rN, tN_dw.xyw`.
@@ -84,7 +91,8 @@ would make it pick shaders that cannot run. The layer therefore changes behaviou
 it gets the real d3d9.dll unchanged, without a log. For listed programs on hardware with pixel shader 1.4 but not 2.0
 (ATI R200 family; every other GPU gets pure forwarding):
 
-- caps report shader 2.0, A8 textures become L8;
+- caps report shader 2.0, A8 textures become L8, and textures the program only fills and samples are managed ones;
+- a tiny invisible draw precedes each draw that reads a power-of-two texture;
 - vertex processing is forced to software only when the hardware lacks vertex shader 2.0;
 - each vertex shader also gets a twin with per-stage coordinates. The twin is bound only while a translated pixel
   shader is bound, and the program's own shader is used otherwise.

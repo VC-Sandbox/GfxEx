@@ -27,8 +27,10 @@
  *   YCbCr: Y alone in the even class, Cb/Cr (always the same size) on 1 and 3;
  *   component alpha: onBlack/onWhite (same size) on 0 and 2, the mask alone on 5;
  *   masks: stage 5 (alone in its class); solid colour: stage 4 (the only texture); YCbCr: stage 4 when the mask fits
- *   inside the Y plane's size, else the layout of the last entry. Still wrong when only one of mask and Y is POT
- *   (masktest); the layer logs that.
+ *   inside the Y plane's size, else the layout of the last entry. Still wrong when only one of mask and Y is POT;
+ *   the layer logs that.
+ * An NPOT texture's coordinate scale can also stay behind on a stage after it is gone, unbinding included: the layer resets
+ * it with a tiny invisible draw before every draw that reads a power-of-two texture (gfxd3d9.c scale_reset).
  * The driver also scales coordinates per coordinate REGISTER for NPOT textures, so each stage reads its own: the layer
  * rewrites the program's vertex shaders to copy oT0 into oT1..oT3 and the mask's oT1 into oT4 and oT5 (with z also in
  * w). tN = the coordinates for hardware stage N (N < 4), t4 and t5 = the mask's.
