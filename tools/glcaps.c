@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /* glcaps: what a Windows 9x/NT machine's OpenGL ICD and D3D9 runtime report. Writes GLCAPS.TXT next to the exe.
    Read-only: creates a hidden window, a GL context and a D3D9 device, prints caps, exits. */
 #include <windows.h>

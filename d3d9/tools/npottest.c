@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * npottest [out.txt] - which non-power-of-two textures does the driver sample correctly in ps_1_4? (No layer: real
  * d3d9.dll.) A Radeon 9000 on Windows 98 sampled a 640x360 L8 texture wrongly in ps_1_4 while 320x180 L8 and

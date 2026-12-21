@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /* glstress.c - GLSTRESS.EXE <secs> <log> [tris]: a GPU load like a block game's world view, for telling a GPU/driver
  * freeze from a program bug. Opens a 1024x768 OpenGL window and draws, every frame, <tris> (default 200000) textured,
  * depth-tested, fogged triangles from a vertex buffer object (GL_ARB_vertex_buffer_object; plain vertex arrays without

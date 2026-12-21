@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /* glmaxlvl.c - GLMAXLVL.EXE <log>: which GL_TEXTURE_MAX_LEVEL uses push the driver into software drawing, and do the
  * replacements draw the same? Each mip level has its own colour (level 0 red, 1 green, 2 blue, 3 yellow, 4 magenta,
  * deeper white), so the pixel read back shows the level used. Times: glClear and a full-window quad, with glFinish. */

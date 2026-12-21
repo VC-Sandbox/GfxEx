@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only
 """gen_oglfwd.py - forwarding thunks for the GfxEx OpenGL layer.
 
 Input: opengl32_exports.txt (one export name per line: the names Windows 98's OPENGL32.DLL exports; names only).

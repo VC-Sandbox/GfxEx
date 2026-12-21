@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only
 """extract_shaders.py <module.dll> <outdir> - find compiled Direct3D 9 shaders (vs/ps 1.x-3.0 token streams with
 a CTAB comment) inside a DLL's data and write each to <outdir>/<kind>_<offset>.bin, plus index.txt.
 

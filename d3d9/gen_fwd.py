@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only
 """gen_fwd.py <d3d9.h> > d3d9_fwd.h - forwarding methods and vtables for IDirect3D9 and IDirect3DDevice9.
 
 Every method calls the same method of the real object (This->real). Methods named in OVERRIDE are not generated;

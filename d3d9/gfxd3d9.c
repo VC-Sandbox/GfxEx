@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * gfxd3d9.c - GfxEx Direct3D 9 layer.
  *

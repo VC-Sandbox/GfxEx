@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /* glpfspeed.c - GLPFSPEED.EXE <log> [w h]: which pixel formats does the OpenGL driver really draw in hardware?
  * For every double-buffered RGBA window format: a new window + context, then the time of glClear(color+depth) and of one
  * textured full-window quad, each finished with glFinish. A driver that silently falls back to the CPU still reports its

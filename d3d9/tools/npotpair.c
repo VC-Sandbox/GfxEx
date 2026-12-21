@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * npotpair [out.txt] - which texture stages share the driver's non-power-of-two coordinate state? For every ordered
  * pair of stages (a, b) of the 6 a ps_1_4 shader can sample: a 640x360 L8 gradient on stage a, a 320x180 one on stage b,

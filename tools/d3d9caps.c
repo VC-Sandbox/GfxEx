@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /* d3d9caps [out]: can this program load d3d9.dll and what does the adapter offer? Mypal 78's D3D9 compositor said
    "[D3D9] Failed to load symbols" even with DirectX 9.0c installed (Radeon 9000, Windows 98 SE). Prints the load error,
    Direct3DCreate9, the caps Gecko's DeviceManagerD3D9::VerifyCaps tests (texture size >= 1024, VS/PS >= 2.0, ...) and

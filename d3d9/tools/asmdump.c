@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * asmdump.c - reference token streams of the ps_1_4 translations (gecko_ps14.h), assembled by D3DX's own
  * D3DXAssembleShader (d3dx9_24..31, installed by DirectX 9.0c). Writes one line per entry and stand-in variant:

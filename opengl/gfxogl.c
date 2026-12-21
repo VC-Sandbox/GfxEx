@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * gfxogl.c - GfxEx OpenGL layer, stage 1: observe.
  *

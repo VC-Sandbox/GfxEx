@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * npotmat [out.txt] - full matrix: textures of sizes A and B (power of two or not) on texture stages a and b
  * (all 30 ordered pairs of the 6 ps_1_4 stages), nothing else bound, point filtering, own coordinate register each.

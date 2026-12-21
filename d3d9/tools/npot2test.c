@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * npot2test [out.txt] - two textures of different sizes in one ps_1_4 draw, each with its own coordinate register
  * (texld r0, t0 / texld r1, t1), each holding a horizontal gradient (texel x = x*255/(w-1)), L8, point filtering.

@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /* glbench: cost of the video part of compositing, GPU (GL 1.3 + ATI_fragment_shader) vs software.
    Per frame: a new YV12 frame (W x H) -> RGB -> scaled to the window (OW x OH) -> on screen.
      GPU: 3 x glTexSubImage2D (L8 planes) + ATI_fragment_shader YCbCr->RGB + scaled quad + SwapBuffers

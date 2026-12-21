@@ -102,4 +102,8 @@ Build (MinGW-w64, i686): `./build.sh`.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Copyright (C) 2026 the GfxEx contributors.
+
+GNU Lesser General Public License, version 2.1; see [LICENSE](LICENSE). Any program may use the GfxEx DLLs, closed ones
+too; whoever passes on a changed GfxEx must make the changed source available under the same licence. GfxEx comes without
+any warranty. Copies up to the release d3d9-0.1.0 were given out under the MIT License.

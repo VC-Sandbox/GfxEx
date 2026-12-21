@@ -1,4 +1,5 @@
 #!/bin/sh
+# Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only
 # build.sh: the measurement tools (MinGW-w64 i686 cross compiler). Output in build/.
 set -e
 CC=${CC:-i686-w64-mingw32-gcc}

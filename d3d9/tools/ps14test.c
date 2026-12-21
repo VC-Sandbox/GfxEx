@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * ps14test <gfxd3d9.dll> <shader dir> [out.txt] - hardware check of the layer's ps_1_4 versions of Gecko's Direct3D 9
  * compositor pixel shaders. For each original ps_2_0 shader (<shader dir>\ps20_<offset>.bin, extracted from the

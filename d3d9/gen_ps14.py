@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only
 """gen_ps14.py - assemble the ps_1_4 translations of gecko_ps14.h at build time.
 
 Writes gecko_ps14_bin.h: the token stream of every entry for every L8 stand-in pattern it can need ("%An" -> ".a" or

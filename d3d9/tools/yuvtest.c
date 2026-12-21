@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * yuvtest <gfxd3d9.dll> <YCbCr ps_2_0 .bin> [out.txt] - the YCbCr path exactly as Gecko's Direct3D 9 compositor drives it:
  * A8 planes (Y 640x360, Cb/Cr 320x180) created through the layer (L8 stand-ins on cards without A8), filled in

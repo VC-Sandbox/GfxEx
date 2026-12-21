@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * gecko_ps14.h - ps_1_4 versions of the pixel shaders of Gecko's Direct3D 9 compositor (LayerManagerD3D9 /
  * CompositorD3D9, as compiled into Mypal 78's xul.dll). Our own assembly, written from what each original computes;

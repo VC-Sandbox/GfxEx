@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
  * gfxsetup.c - GFXSETUP.EXE: installs or removes the GfxEx Direct3D 9 layer for one program.
  *

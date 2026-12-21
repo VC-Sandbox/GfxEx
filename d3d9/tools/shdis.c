@@ -1,3 +1,4 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /* shdis <file.bin> [...] - disassemble Direct3D 9 shader token streams with D3DXDisassembleShader (d3dx9_24..31,
    whichever is installed) into <file>.asm next to each input. Used with extract_shaders.py's output on Windows 98. */
 #include <windows.h>
