@@ -36,7 +36,7 @@ Mypal stops at the first refused shader, so the full set was taken from xul.dll 
 | RGB (alpha forced to 1) / RGBA | 1 texld x opacity | direct |
 | Component alpha pass 1 / pass 2 | 2 texld, add/sub, mul | direct |
 | YCbCr -> RGB | 3 texld (.w of L8/A8 planes), bias, 3x dp3 with the colour matrix | matrix entries reach ~2.0 > ps_1_4's constant range [-1, 1]: pre-scale the constants by 1/4 when they are set, `_x4` on the dp3 results |
-| Mask variants | + `rcp t1.z`, `mul t1.xy`, texld of the mask, multiply | the divide becomes ps_1_4's `_dz` texture-coordinate modifier; YCbCr+mask uses 4 of 6 samplers |
+| Mask variants | + `rcp t1.z`, `mul t1.xy`, texld of the mask, multiply | the divide becomes a ps_1_4 texture-coordinate modifier (planned `_dz`, now `_dw`: see NPOT masks below); YCbCr+mask uses 4 of 6 samplers |
 
 Stage 2 translates exactly these 12 (matched by their bytecode), remapping their constants as needed.
 
@@ -52,16 +52,27 @@ What the card needed besides the translation:
 
 - **No A8 textures:** the layer creates L8 instead, and the shaders read `.b` in place of `.a` for those stages.
 - **NPOT texture coordinates are scaled per coordinate register** (`npottest`): every stage gets its own register.
-  The layer rewrites the program's vertex shaders so `oT0` is copied to `oT1..oT3` and the mask's `oT1` moves to `oT4`.
+  The layer rewrites the program's vertex shaders so `oT0` is copied to `oT1..oT3` and the mask's `oT1` to `oT4` and `oT5`.
 - **NPOT dimensions leak between texture stages** (`npot2test`, `npotpair`, `npotmat`; Windows 98 Catalyst driver):
   - Stage N samples with the dimensions of the texture on stage (N+2) mod 6 when that texture is smaller.
   - A power-of-two texture reads wrongly when an NPOT texture is on a stage of its parity class ({0,2,4} or {1,3,5}).
   - This is what made the video's luma wrong: the 640x360 Y plane on stage 0 was cut to the 320x180 size of Cr on stage 2.
-  - The translations therefore sample on other stages: Cr on 3, onWhite on 2, masks on 5 (4 with YCbCr). The layer
+  - The translations therefore sample on other stages: Cr on 3, onWhite on 2, masks on 5 (4 with solid colour and YCbCr). The layer
     keeps the program's texture and sampler-state bindings and puts them on those hardware stages at each draw,
     leaving the stages a translation does not use empty. GetTexture and GetSamplerState return the program's values.
-  - Known limit: a mask on YCbCr video is sampled right only if it is no larger than the Y plane and both are NPOT or
-    both POT; the layer logs once when that does not hold.
+  - A mask on YCbCr video comes in two layouts, chosen at each draw: one for a mask that fits inside the Y
+    plane's size and one for a mask wider or higher than it (each chroma plane then shares its class with a larger
+    texture). Known limit: when only one of mask and Y plane is POT, the picture is still wrong; the layer logs that
+    once.
+- **NPOT masks must be read straight from a coordinate register** (`masktest`): copied into a register first
+  (`texcrd`, then `texld rN, rN_dz`), an NPOT mask came out as one value for the whole picture. Video in a player with
+  rounded corners, such as YouTube's, did not show at all in 0.1.0. The masks now use `texld rN, tN_dw.xyw`.
+- **NPOT textures only fit in the card's own memory** (`masktest`): about 15 MB of the 32 MB at 1400x1050 in 32-bit
+  colour, never in AGP memory. The third window-sized texture failed with `D3DERR_OUTOFVIDEOMEMORY` while 134 MB were
+  reported free, and that part of the page stayed blank. The page textures the program only fills and samples are now created
+  in `D3DPOOL_MANAGED`, so they make room for each other (video planes and masks, one byte per texel, stay in
+  `D3DPOOL_DEFAULT` and are managed only when that fails); the layer does the `UpdateSurface` / `UpdateTexture` calls
+  the runtime refuses for that pool. Cost: a copy of each such texture in system memory.
 - State blocks are wrapped: Capture and CreateStateBlock first put the program's own stage state back on the
   hardware, and Apply reads the stages, shaders and constants back into the layer's shadow.
 

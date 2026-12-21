@@ -14,8 +14,8 @@
 #include <math.h>
 
 typedef IDirect3D9 *(WINAPI *T_C9)(UINT);
-typedef struct { float x, y, z, rhw, u0, v0, u1, v1, u2, v2, u3, v3, u4, v4, w4; } VTX;   /* t0..t3: textures, t4: mask (as the layer remaps) */
-#define FVF (D3DFVF_XYZRHW | D3DFVF_TEX5 | D3DFVF_TEXCOORDSIZE2(0) | D3DFVF_TEXCOORDSIZE2(1) | D3DFVF_TEXCOORDSIZE2(2) | D3DFVF_TEXCOORDSIZE2(3) | D3DFVF_TEXCOORDSIZE3(4))
+typedef struct { float x, y, z, rhw, u0, v0, u1, v1, u2, v2, u3, v3, u4, v4, z4, w4, u5, v5, z5, w5; } VTX;   /* t0..t3: textures, t4 and t5: mask (as the layer remaps, z also in w) */
+#define FVF (D3DFVF_XYZRHW | D3DFVF_TEX6 | D3DFVF_TEXCOORDSIZE2(0) | D3DFVF_TEXCOORDSIZE2(1) | D3DFVF_TEXCOORDSIZE2(2) | D3DFVF_TEXCOORDSIZE2(3) | D3DFVF_TEXCOORDSIZE4(4) | D3DFVF_TEXCOORDSIZE4(5))
 
 enum { RGB, RGBA, COMP1, COMP2, YCBCR, SOLID };
 typedef struct { const char *file, *name; int kind, mask; } CASE;
@@ -113,7 +113,7 @@ int main(int argc, char **argv)
         const CASE *c = &CASES[i % (int)(sizeof(CASES) / sizeof(CASES[0]))]; int a8mask = i >= (int)(sizeof(CASES) / sizeof(CASES[0]));
         char label[48]; char p[MAX_PATH]; FILE *f; static DWORD code[4096]; long sz; IDirect3DPixelShader9 *ps = NULL;
         float e[4], got[4]; int k, ok = 1, ms;
-#define TC 0.25f, 0.5f, 0.25f, 0.5f, 0.25f, 0.5f, 0.25f, 0.5f, 0.375f, 0.25f, 0.5f
+#define TC 0.25f, 0.5f, 0.25f, 0.5f, 0.25f, 0.5f, 0.25f, 0.5f, 0.375f, 0.25f, 0.5f, 0.5f, 0.375f, 0.25f, 0.5f, 0.5f
         VTX v[4] = { { -0.5f, -0.5f, 0, 1, TC }, { 15.5f, -0.5f, 0, 1, TC }, { -0.5f, 15.5f, 0, 1, TC }, { 15.5f, 15.5f, 0, 1, TC } };
         if (a8mask && !c->mask) continue;          /* second round: only the mask shaders, with an A8 mask */
         wsprintfA(label, "%s%s", c->name, a8mask ? " (A8)" : "");
