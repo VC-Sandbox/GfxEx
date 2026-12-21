@@ -9,7 +9,7 @@ when the Direct3D 9 layer joined the OpenGL one.
 
 | Component | For | Status |
 |---|---|---|
-| [`d3d9/`](d3d9/) - Direct3D 9 layer | browsers: Mypal 78's Direct3D 9 compositor (video and page compositing on the GPU) | works; first release |
+| [`d3d9/`](d3d9/) - Direct3D 9 layer | browsers: Mypal 78's Direct3D 9 compositor (video and page compositing on the GPU) | works; released |
 | [`opengl/`](opengl/) - OpenGL 2.0 layer | games (Minecraft 1.16.5 first), later browsers' OpenGL compositors | second |
 
 ## Why

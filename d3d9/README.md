@@ -52,7 +52,9 @@ What the card needed besides the translation:
 
 - **No A8 textures:** the layer creates L8 instead, and the shaders read `.b` in place of `.a` for those stages.
 - **NPOT texture coordinates are scaled per coordinate register** (`npottest`): every stage gets its own register.
-  The layer rewrites the program's vertex shaders so `oT0` is copied to `oT1..oT3` and the mask's `oT1` to `oT4` and `oT5`.
+  The layer gives the program's vertex shaders a twin that writes `oT0` to `oT0..oT3` and the mask's `oT1` to `oT4`
+  and `oT5`, each with a scale and an offset (normally 1 and 0) from `c240..c245`. Shaders that use `r9` and up, `c240`
+  and up, relative addressing or flow control get no twin (logged); Gecko's two do not.
 - **NPOT dimensions leak between texture stages** (`npot2test`, `npotpair`, `npotmat`; Windows 98 Catalyst driver):
   - Stage N samples with the dimensions of the texture on stage (N+2) mod 6 when that texture is smaller.
   - A power-of-two texture reads wrongly when an NPOT texture is on a stage of its parity class ({0,2,4} or {1,3,5}).
@@ -68,9 +70,14 @@ What the card needed besides the translation:
   texture's size and sets that scale for other stages of the class too. It takes it back only on a stage that read an
   NPOT texture in the draw just before. A power-of-two texture on any other stage was sampled with the old scale: its
   edge texels showed as black and white lines (512x512 page tiles after a masked draw, e.g. YouTube's sidebar; 32 of
-  676 pairs of draws). Unbinding or rebinding textures, shaders or sampler states does not clear it. Before every draw
-  that reads a power-of-two texture, the layer therefore draws one 2x2 pixel triangle with colour and depth writes off
+  676 pairs of draws). Unbinding or rebinding textures, shaders or sampler states does not clear it. Before a draw
+  that reads a power-of-two texture (when shaders or textures changed since the last draw, and once any NPOT texture was
+  read), the layer therefore draws one 2x2 pixel triangle with colour and depth writes off
   that reads a 12x12 texture on all six stages. No measurable cost at about 20 a frame.
+- **A larger texture in the class moves the clamp edge** (`edgetest`): stage N clamps at the edge of the texture on
+  stage (N+2) mod 6 when that one is larger, so the outermost half texel of the smaller texture was mixed with whatever
+  lay behind it in memory: a coloured line, 1 to 3 pixels wide, at the right and bottom edges of masked video. For such a
+  texture the twin's scale and offset move the coordinates inwards by half a texel at each edge.
 - **NPOT masks must be read straight from a coordinate register** (`masktest`): copied into a register first
   (`texcrd`, then `texld rN, rN_dz`), an NPOT mask came out as one value for the whole picture. Video in a player with
   rounded corners, such as YouTube's, did not show at all in 0.1.0. The masks now use `texld rN, tN_dw.xyw`.
@@ -92,9 +99,9 @@ it gets the real d3d9.dll unchanged, without a log. For listed programs on hardw
 (ATI R200 family; every other GPU gets pure forwarding):
 
 - caps report shader 2.0, A8 textures become L8, and textures the program only fills and samples are managed ones;
-- a tiny invisible draw precedes each draw that reads a power-of-two texture;
+- a tiny invisible draw precedes draws that read a power-of-two texture (see above);
 - vertex processing is forced to software only when the hardware lacks vertex shader 2.0;
-- each vertex shader also gets a twin with per-stage coordinates. The twin is bound only while a translated pixel
+- each vertex shader that allows it also gets a twin with per-stage coordinates. The twin is bound only while a translated pixel
   shader is bound, and the program's own shader is used otherwise.
 
 ## Phase 3 result (2026-12-20, same PC)

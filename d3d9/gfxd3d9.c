@@ -54,6 +54,7 @@ typedef struct GDEV9 {
     void *sub[NSUB]; int nsub;      /* textures that are L8 stand-ins for A8 */
     unsigned l8stages;              /* bit n: stage n holds a stand-in (stages 0..3) */
     int np_seen;                    /* 1 = a non-power-of-two (NPOT) texture was read since the device was made or reset (scale_reset) */
+    float inset[6][4]; int inset_set;   /* c[VS_INSET..] as last given to the device; inset_set: they are valid */
     IDirect3DTexture9 *rs_tex; IDirect3DPixelShader9 *rs_ps; int rs_failed;    /* scale_reset's own */
     int use_alt;                    /* 1 = the bound YCbCr + mask shader draws with its PS14_ALT layout (mask wider or higher than Y) */
     PSMAP *curmap;                  /* map entry of the bound translated shader, or NULL */
@@ -453,55 +454,63 @@ static HRESULT STDMETHODCALLTYPE DV_GetDeviceCaps(GDEV9 *This, D3DCAPS9 *pCaps)
     if (SUCCEEDED(hr) && pCaps && g_active) patch_caps(pCaps, "IDirect3DDevice9");
     return hr;
 }
-/* vs_2_x token stream for the ps_1_4 translations (gecko_ps14.h "Texture stages"): the driver scales non-power-of-two
- * texture coordinates per coordinate register, so every texture stage needs its own: the mask's oT1 becomes oT4 and oT5, and
- * every write to oT0 is repeated to oT1..oT3. Destination register type 6 = D3DSPR_TEXCRDOUT (vs_2_x output oTn).
- * Returns a HeapAlloc'd copy, or NULL (then the program's own stream is used). */
+/* vs_2_0 token stream for the ps_1_4 translations (gecko_ps14.h "Texture stages"): the driver scales non-power-of-two
+ * texture coordinates per coordinate register, so every texture stage needs its own. Writes to oT0 (the program's texture
+ * coordinates) and oT1 (the mask's: x, y, z) go to temporaries, and at the end
+ *   oT0..oT3 = oT0 * scale + offset, oT4 and oT5 = the mask's with xy * scale + z * offset and z also in w,
+ * scale and offset of stage n in c[VS_INSET + n] (x, y = scale, z, w = offset; coords_inset). Destination register type 6 =
+ * D3DSPR_TEXCRDOUT. Returns a HeapAlloc'd copy, or NULL: not vs_2_0, flow control, or registers in use that it needs. */
+#define VS_INSET 240
+#define VS_TT 11                    /* r11 = texture coordinates, r10 = the mask's, r9 = scratch */
+#define VS_TM 10
+#define VS_TS 9
 static DWORD *vs_remap(const DWORD *t, DWORD n)
 {
-    DWORD *o, i = 1, k = 1, len, extra = 0;
+    DWORD *o, i = 1, k = 1, len, c, r, mt = 0, mm = 0;
+#define TEMP(n, m) (0x80000000u | ((DWORD)(m) << 16) | (n))
+#define OUTT(n, m) (0xE0000000u | ((DWORD)(m) << 16) | (n))
+#define CNST(n, sw) (0xA0000000u | ((DWORD)(sw) << 16) | (VS_INSET + (n)))
+#define TSRC(n, sw) (0x80000000u | ((DWORD)(sw) << 16) | (n))
     if (!n || ((t[0] >> 16) != 0xFFFE) || ((t[0] >> 8) & 0xFF) != 2) return NULL;
-    while (i < n - 1) {                                     /* count oT0 writes */
-        DWORD tok = t[i], op = tok & 0xFFFF;
-        if (op == 0xFFFE) { i += 1 + ((tok >> 16) & 0x7FFF); continue; }
-        len = (tok >> 24) & 0x0F;
-        if (len && op != 0x1F && op != 0x51 && op != 0x52 && op != 0x53 && i + 1 < n) {
-            DWORD d = t[i + 1], type = ((d >> 28) & 7) | ((d >> 8) & 0x18);
-            if (type == 6 && (d & 0x7FF) <= 1) extra += 3 * (1 + len);
-        }
-        i += 1 + len;
-    }
-    if (!(o = (DWORD *)HeapAlloc(GetProcessHeap(), 0, (n + extra) * sizeof(DWORD)))) return NULL;
-    o[0] = t[0]; i = 1;
+    if (!(o = (DWORD *)HeapAlloc(GetProcessHeap(), 0, (n + 64) * sizeof(DWORD)))) return NULL;
+    o[0] = t[0];
     while (i < n - 1) {
-        DWORD tok = t[i], op = tok & 0xFFFF, c;
+        DWORD tok = t[i], op = tok & 0xFFFF;
         if (op == 0xFFFE) { len = (tok >> 16) & 0x7FFF; for (c = 0; c <= len; c++) o[k++] = t[i + c]; i += 1 + len; continue; }
         len = (tok >> 24) & 0x0F;
-        for (c = 0; c <= len; c++) o[k++] = t[i + c];
-        if (len && op != 0x1F && op != 0x51 && op != 0x52 && op != 0x53) {
-            DWORD *d = &o[k - len], type = ((*d >> 28) & 7) | ((*d >> 8) & 0x18);
-            if (type == 6 && (*d & 0x7FF) == 1) {                    /* mask coordinates: oT1 -> oT4 and oT5, z also in w */
-                DWORD base = k - len - 1, dt = o[base + 1], r, q;
-                int each = (op >= 1 && op <= 5) || (op >= 10 && op <= 13);   /* per component: w's sources = z's */
-                k = base;
-                for (r = 4; r <= 5; r++) for (q = 0; q < 2; q++) {
-                    DWORD m = q ? (((dt >> 18) & 1) << 3) : ((dt >> 16) & 7);
-                    if (!m) continue;
-                    for (c = 0; c <= len; c++) o[k + c] = t[i + c];
-                    o[k + 1] = (dt & ~0xF07FFu) | (m << 16) | r;
-                    if (q && each) for (c = 2; c <= len; c++) { DWORD z = (o[k + c] >> 20) & 3; o[k + c] = (o[k + c] & ~0xFF0000u) | ((z * 0x55u) << 16); }
-                    k += len + 1;
-                }
-            }
-            else if (type == 6 && (*d & 0x7FF) == 0) {                                 /* oT0: also to oT1..oT3 */
-                DWORD rep, base = k - len - 1;
-                for (rep = 1; rep <= 3; rep++) { for (c = 0; c <= len; c++) o[k + c] = o[base + c]; o[k + 1] = (o[k + 1] & ~0x7FFu) | rep; k += len + 1; }
+        for (c = 0; c <= len; c++) o[k + c] = t[i + c];
+        if ((op >= 0x19 && op <= 0x1E) || (op >= 0x26 && op <= 0x2D)) goto no;                           /* call .. label, rep .. breakc */
+        if (len && op != 0x1F && op != 0x2F && op != 0x30 && op != 0x51) for (c = 1; c <= len; c++) {   /* not dcl, defb, defi, def */
+            DWORD d = t[i + c], type = ((d >> 28) & 7) | ((d >> 8) & 0x18), reg = d & 0x7FF;
+            if ((type == 0 && reg >= VS_TS) || (type == 2 && reg >= VS_INSET) || (c > 1 && (d & 0x2000))) goto no;    /* registers in use; relative addressing */
+            if (c == 1 && type == 6 && reg <= 1) {
+                DWORD m = (d >> 16) & 15;
+                if (reg) mm |= m; else mt |= m;
+                o[k + 1] = (d & ~0x70001FFFu) | (reg ? VS_TM : VS_TT);                                  /* oT0 -> r11, oT1 -> r10 */
             }
         }
-        i += 1 + len;
+        k += 1 + len; i += 1 + len;
+    }
+    if ((mt && (mt & 3) != 3) || (mm && (mm & 7) != 7)) goto no;
+    if (mt) for (r = 0; r <= 3; r++) {
+        o[k++] = 0x04000004; o[k++] = OUTT(r, 3); o[k++] = TSRC(VS_TT, 0xE4); o[k++] = CNST(r, 0x44); o[k++] = CNST(r, 0xEE);           /* mad oTr.xy, r11, c.xyxy, c.zwzw */
+        if (mt & 12) { o[k++] = 0x02000001; o[k++] = OUTT(r, mt & 12); o[k++] = TSRC(VS_TT, 0xE4); }
+    }
+    if (mm) for (r = 4; r <= 5; r++) {
+        o[k++] = 0x03000005; o[k++] = TEMP(VS_TS, 3); o[k++] = TSRC(VS_TM, 0xAA); o[k++] = CNST(r, 0xEE);                               /* mul r9.xy, r10.z, c.zwzw */
+        o[k++] = 0x04000004; o[k++] = OUTT(r, 3); o[k++] = TSRC(VS_TM, 0xE4); o[k++] = CNST(r, 0x44); o[k++] = TSRC(VS_TS, 0xE4);       /* mad oTr.xy, r10, c.xyxy, r9 */
+        o[k++] = 0x02000001; o[k++] = OUTT(r, 12); o[k++] = TSRC(VS_TM, 0xAA);                                                         /* mov oTr.zw, r10.z */
     }
     o[k++] = 0x0000FFFF;
     return o;
+no:
+    lprintf("  no twin: the shader uses registers or flow control it cannot have\r\n");
+    HeapFree(GetProcessHeap(), 0, o);
+    return NULL;
+#undef TEMP
+#undef OUTT
+#undef CNST
+#undef TSRC
 }
 /* remember vertex shader vs and its remapped twin (cs held); a released shader's address can come back */
 static void vs_note(GDEV9 *This, IDirect3DVertexShader9 *vs, IDirect3DVertexShader9 *twin)
@@ -535,7 +544,7 @@ static HRESULT STDMETHODCALLTYPE DV_CreateVertexShader(GDEV9 *This, CONST DWORD 
     if (FAILED(hr) || !ppShader || !*ppShader) return hr;
     if ((n = shader_len(pFunction)) != 0 && (m = vs_remap(pFunction, n)) != NULL) {
         HRESULT h2 = This->real->lpVtbl->CreateVertexShader(This->real, m, &twin);
-        lprintf("  twin with texture coordinates per stage (oT0 copied to oT1..oT3, oT1 to oT4 and oT5): hr %08lx\r\n", (DWORD)h2);
+        lprintf("  twin with texture coordinates per stage (oT0 to oT0..oT3, oT1 to oT4 and oT5, each with its scale and offset): hr %08lx\r\n", (DWORD)h2);
         if (FAILED(h2)) twin = NULL; else log_shader("vertex shader (twin)", m, h2);
         HeapFree(GetProcessHeap(), 0, m);
     }
@@ -675,10 +684,11 @@ static int tex_npot(IDirect3DBaseTexture9 *b)
  * the parity class too. It takes the scale back only on a stage whose texture was NPOT in the draw just before; a
  * power-of-two texture on a stage no shader read in between keeps it and shows its edge texels as lines (tiletest: 32 of
  * 676 pairs of draws; seen as black and white stripes in 512x512 page tiles after a masked draw). Binding NULL, other
- * textures, shaders or sampler states does not help. So, just before every draw that reads a power-of-two texture: one 2x2
- * pixel triangle with colour and depth writes off that reads a small NPOT texture on all six stages. Every such draw, not
- * only those that need it: the runtime may drop an off-screen draw, so the layer cannot know what the driver saw last. About
- * 20 a frame in Mypal, no measurable time (cs held) */
+ * textures, shaders or sampler states does not help. So, just before a draw that reads a power-of-two texture, one 2x2
+ * pixel triangle with colour and depth writes off that reads a small NPOT texture on all six stages: whenever the stages
+ * were set anew (stages_apply) and an NPOT texture was read before. Not only where it is known to be needed: the runtime may
+ * drop an off-screen draw, so the layer cannot know what the driver saw last. About 20 a frame in Mypal, no measurable time
+ * (cs held) */
 static void scale_reset(GDEV9 *This)
 {
     static const DWORD PS[] = { 0xFFFF0104,                                                     /* ps_1_4 */
@@ -710,6 +720,28 @@ static void scale_reset(GDEV9 *This)
     for (p = 0; p < (int)(sizeof(RS) / sizeof(RS[0])); p++) r->lpVtbl->SetRenderState(r, RS[p], old[p]);
     r->lpVtbl->SetVertexShader(r, This->bound_vs); r->lpVtbl->SetPixelShader(r, This->bound);
 }
+/* When two textures of different sizes share a parity class, the driver clamps stage N at the edge of the texture on stage
+ * (N+2) mod 6 if that one is larger: the outermost half texel of the smaller texture is then mixed with whatever lies
+ * behind it in memory (a coloured line, 1 to 3 pixels, at the right and bottom edges of masked video). Move such a
+ * texture's coordinates inwards by half a texel at each edge, so that nothing outside is read; all others: unchanged. For
+ * the twin's c[VS_INSET + stage] (vs_remap; cs held) */
+static void coords_inset(GDEV9 *This, const signed char *from)
+{
+    float v[6][4]; D3DSURFACE_DESC d[6]; int p, have = 0;
+    for (p = 0; p < 6; p++) {
+        IDirect3DBaseTexture9 *b = from[p] >= 0 ? This->ltex[(int)from[p]] : NULL;
+        v[p][0] = v[p][1] = 1.0f; v[p][2] = v[p][3] = 0.0f;
+        if (b && b->lpVtbl->GetType(b) == D3DRTYPE_TEXTURE && SUCCEEDED(((IDirect3DTexture9 *)b)->lpVtbl->GetLevelDesc((IDirect3DTexture9 *)b, 0, &d[p]))) have |= 1 << p;
+    }
+    for (p = 0; p < 6; p++) {
+        int q = (p + 2) % 6;
+        if (!(have >> p & 1) || !(have >> q & 1) || (d[q].Width <= d[p].Width && d[q].Height <= d[p].Height)) continue;
+        v[p][0] = 1.0f - 1.0f / d[p].Width; v[p][1] = 1.0f - 1.0f / d[p].Height; v[p][2] = 0.5f / d[p].Width; v[p][3] = 0.5f / d[p].Height;
+    }
+    for (p = 0; p < 6; p++) if (!This->inset_set || v[p][0] != This->inset[p][0] || v[p][1] != This->inset[p][1] || v[p][2] != This->inset[p][2] || v[p][3] != This->inset[p][3]) {
+        This->real->lpVtbl->SetVertexShaderConstantF(This->real, VS_INSET + p, v[p], 1); CopyMemory(This->inset[p], v[p], sizeof v[p]); }
+    This->inset_set = 1;
+}
 /* put the program's textures and sampler states on the hardware stages the bound shader samples them on: a
  * translation's layout (gecko_ps14.h), with its unused stages empty; otherwise stage n on stage n (cs held) */
 static void stages_apply(GDEV9 *This, int in_draw)
@@ -724,7 +756,8 @@ static void stages_apply(GDEV9 *This, int in_draw)
     } else for (p = 0; p < NSTAGE; p++) from[p] = (signed char)p;
     {   IDirect3DVertexShader9 *v = This->cur_vs, *tw = This->curmap ? vs_twin(This, v) : NULL;
         if (tw) v = tw;                     /* translated pixel shader: the per-stage coordinate twin */
-        if (v != This->bound_vs) { This->real->lpVtbl->SetVertexShader(This->real, v); This->bound_vs = v; } }
+        if (v != This->bound_vs) { This->real->lpVtbl->SetVertexShader(This->real, v); This->bound_vs = v; }
+        if (tw) coords_inset(This, from); }
     ps_bind_variant(This);
     if (This->curmap) {
         int pot = 0;
@@ -769,7 +802,7 @@ static void stages_resync(GDEV9 *This)
     This->l8stages = 0;
     for (p = 0; p < 4; p++) if (This->ltex[p] && is_sub(This, This->ltex[p])) This->l8stages |= 1u << p;
     This->real->lpVtbl->GetPixelShader(This->real, &ps);
-    This->bound = ps; This->curmap = NULL; This->cur = 0; This->use_alt = 0; This->np_seen = 1;
+    This->bound = ps; This->curmap = NULL; This->cur = 0; This->use_alt = 0; This->np_seen = 1; This->inset_set = 0;
     if (This->cur_ps) { This->cur_ps->lpVtbl->Release(This->cur_ps); This->cur_ps = NULL; }
     if (ps) {
         IDirect3DPixelShader9 *prog = ps;
@@ -1150,7 +1183,7 @@ static HRESULT STDMETHODCALLTYPE DV_Reset(GDEV9 *This, D3DPRESENT_PARAMETERS *pP
     }
     if (SUCCEEDED(hr)) {                     /* shaders unbound and constants zero too */
         int r, c;
-        This->curmap = NULL; This->bound = NULL; This->cur = 0; This->use_alt = 0; This->bound_vs = NULL; This->np_seen = 0;
+        This->curmap = NULL; This->bound = NULL; This->cur = 0; This->use_alt = 0; This->bound_vs = NULL; This->np_seen = 0; This->inset_set = 0;
         if (This->cur_vs) { This->cur_vs->lpVtbl->Release(This->cur_vs); This->cur_vs = NULL; }
         if (This->cur_ps) { This->cur_ps->lpVtbl->Release(This->cur_ps); This->cur_ps = NULL; }
         for (r = 0; r < 32; r++) for (c = 0; c < 4; c++) This->pc[r][c] = 0.0f;

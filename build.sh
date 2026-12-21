@@ -32,6 +32,7 @@ $CC -O2 -march=i586 -Wall -Wno-format -o build/PS14TEST.EXE d3d9/tools/ps14test.
 $CC -O2 -march=i586 -Wall -Wno-format -o build/YUVTEST.EXE d3d9/tools/yuvtest.c -luser32
 $CC -O2 -march=i586 -Wall -Wno-format -o build/MASKTEST.EXE d3d9/tools/masktest.c -luser32
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -o build/TILETEST.EXE d3d9/tools/tiletest.c -luser32
+$CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -o build/EDGETEST.EXE d3d9/tools/edgetest.c -luser32
 for t in npottest npot2test npotpair npotmat; do
     $CC -O2 -march=i586 -Wall -Wno-format -o build/$(echo $t | tr a-z A-Z).EXE d3d9/tools/$t.c -luser32 -ld3d9
 done

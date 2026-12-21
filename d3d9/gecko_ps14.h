@@ -30,10 +30,12 @@
  *   inside the Y plane's size, else the layout of the last entry. Still wrong when only one of mask and Y is POT;
  *   the layer logs that.
  * An NPOT texture's coordinate scale can also stay behind on a stage after it is gone, unbinding included: the layer resets
- * it with a tiny invisible draw before every draw that reads a power-of-two texture (gfxd3d9.c scale_reset).
- * The driver also scales coordinates per coordinate REGISTER for NPOT textures, so each stage reads its own: the layer
- * rewrites the program's vertex shaders to copy oT0 into oT1..oT3 and the mask's oT1 into oT4 and oT5 (with z also in
- * w). tN = the coordinates for hardware stage N (N < 4), t4 and t5 = the mask's.
+ * it with a tiny invisible draw before draws that read a power-of-two texture (gfxd3d9.c scale_reset).
+ * A LARGER texture in the class moves stage N's clamp edge out: the smaller one would read past its own edge. Such a layout
+ * is right only because the layer moves its coordinates half a texel inwards (gfxd3d9.c coords_inset).
+ * The driver also scales coordinates per coordinate REGISTER for NPOT textures, so each stage reads its own: a twin of the
+ * program's vertex shader writes oT0 to oT0..oT3 and the mask's oT1 to oT4 and oT5 (with z also in w), each with its scale
+ * and offset (gfxd3d9.c vs_remap). tN = the coordinates for hardware stage N (N < 4), t4 and t5 = the mask's.
  */
 #ifndef GECKO_PS14_H
 #define GECKO_PS14_H
@@ -151,7 +153,7 @@ static const gecko_ps14 GECKO_PS14[] = {
       "mul r0, c0, r4%A0\n" },
     /* YCbCrShaderPSMask again, for a mask wider or higher than the Y plane (a low-resolution video shown large with rounded
      * corners). Each half-size chroma plane has a larger texture as its neighbour in the parity class (Cb on 0: Y on 2;
-     * Cr on 3: the mask on 5), and the neighbours of Y and the mask (4 and 1) are empty. Hash 0: never looked up by a program's shader, chosen by the layer at the draw (stages_apply). */
+     * Cr on 3: the mask on 5; coords_inset keeps them inside), and the neighbours of Y and the mask (4 and 1) are empty. Hash 0: never looked up by a program's shader, chosen by the layer at the draw (stages_apply). */
     { 0x0UL, "YCbCrShaderPSMaskLarge", PS14_SCALE_C1_C3, { 2, 0, 3, 5 },
       "ps_1_4\n"
       "def c4, -0.0627499968, -0.50195998, -0.50195998, 1.0\n"
