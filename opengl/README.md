@@ -42,3 +42,19 @@ layer). Wine: the same.
   launcher points `org.lwjgl.librarypath` at a folder with another copy.
 - LWJGL 3.2.2's natives are subsystem 6.0 DLLs importing post-98 APIs: KernelEx-NG runs them on Windows 98.
 - Mesa (llvmpipe) is no fallback on this machine: the Windows 98 builds need SSE3 (Pentium M has SSE2).
+
+## First driver workaround: texture LOD limits (2026-12-20)
+
+Minecraft 1.12.2 needs only OpenGL 1.3, but ran at 0.1-0.3 fps in its main menu on ATI's last Windows 9x driver
+(1.3.4067, Mobility Radeon 9000): 98 % of the time was spent in `glDrawArrays` / `glClear`, about 550 ms for one clear of
+an 854x480 window. Cause, found by changing one thing at a time inside the game: while a texture whose
+`GL_TEXTURE_MIN_LOD` / `GL_TEXTURE_MAX_LOD` is not the default is in use, the driver draws everything in software.
+`GL_TEXTURE_MAX_LEVEL` has no such effect. `tools/glmaxlvl.c` shows it alone: clear 525 ms with `MAX_LOD` 4, 1.5 ms with
+`MAX_LEVEL` 4, same colours (with `MAX_LOD` 0 the driver also draws a wrong colour).
+
+On that driver only (vendor "ATI", version "Win9x"), `gfxogl.dll` turns `MAX_LOD` n into `MAX_LEVEL` and drops `MIN_LOD`.
+Same PC, 1.12.2 at the lightest settings: menu 13-16 fps, world loads in 20 s instead of 2-5 minutes, 24-28 fps in the
+world (limit 30). The layer still logs, and tests itself once when it sees three clears of over 100 ms in a row.
+Limits: `glGetTexParameter` reports the driver's values, `MIN_LOD` above 0 is not honoured, 2D textures only.
+
+Tools: `glpfspeed.c` (clear / quad / swap time of every pixel format), `glstress.c` (long GPU load), `glmaxlvl.c`.

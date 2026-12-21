@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WRAPPED = {
     "glGetString", "wglGetProcAddress", "wglCreateContext", "wglCreateLayerContext", "wglMakeCurrent",
     "wglDeleteContext", "wglChoosePixelFormat", "wglSetPixelFormat", "wglDescribePixelFormat", "wglShareLists",
+    "glClear", "glTexParameteri", "glTexParameterf", "glTexParameteriv", "glTexParameterfv", "glDeleteTextures",
 }
 
 

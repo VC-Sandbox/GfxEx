@@ -15,6 +15,9 @@ python3 d3d9/gen_ps14.py d3d9/gecko_ps14.h $REF > d3d9/gecko_ps14_bin.tmp && mv 
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -shared -nostartfiles -Wl,-e,_DllMain@12 \
     -Wl,--kill-at -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat \
     -Wl,--enable-reloc-section -static-libgcc -o build/gfxd3d9.dll d3d9/gfxd3d9.c d3d9/gfxd3d9.def -luuid -luser32 -ladvapi32 -lkernel32
+for t in glmaxlvl glpfspeed glstress; do
+    $CC -O2 -march=i586 -Wall -Wno-format -Wl,--subsystem,windows:4.0 -o build/$(echo $t | tr a-z A-Z).EXE tools/$t.c -lopengl32 -lgdi32 -luser32
+done
 # OpenGL layer (opengl/): stage 1 = observe (forward everything, log what a program asks for)
 python3 opengl/gen_oglfwd.py opengl/opengl32_exports.txt
 $CC -O2 -march=i586 -Wall -Wno-format -shared -nostartfiles -Wl,-e,_DllMain@12 \

@@ -209,6 +209,146 @@ PROC WINAPI wglGetProcAddress(LPCSTR name)
     return r;
 }
 
+/* ------------------------------------------------------------------ slow-clear self-test (diagnostic)
+ * Some programs' windows make a hardware driver need ~500 ms for one glClear (normal: < 1 ms). When three clears in a
+ * row are that slow, the test repeats the clear with one thing changed at a time and logs each time, once per process. */
+typedef void (WINAPI *T_V)(void); typedef void (WINAPI *T_E)(GLenum); typedef void (WINAPI *T_GI)(GLenum, int *);
+typedef unsigned char (WINAPI *T_IS)(GLenum); typedef void (WINAPI *T_4I)(int, int, int, int); typedef GLenum (WINAPI *T_ER)(void);
+static LARGE_INTEGER g_qf;
+static DWORD t_us(LARGE_INTEGER a) { LARGE_INTEGER b; QueryPerformanceCounter(&b); return (DWORD)((b.QuadPart - a.QuadPart) * 1000000 / g_qf.QuadPart); }
+#define FIN() REAL(T_V, OGL_glFinish)()
+static DWORD clr(DWORD mask) { LARGE_INTEGER t; FIN(); QueryPerformanceCounter(&t); REAL(T_E, OGL_glClear)(mask); FIN(); return t_us(t); }
+static void tst(const char *what, DWORD mask) { DWORD a = clr(mask), b = clr(mask); lprintf("  %-46s %lu %lu us\r\n", what, a, b); }
+static LRESULT CALLBACK tst_wp(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcA(h, m, w, l); }
+/* the bound textures: what they are, and the clear's time with one texture setting at a time put back to its default */
+static void tex_test(void)
+{
+    typedef void (WINAPI *T_GTP)(GLenum, GLenum, int *); typedef void (WINAPI *T_TP)(GLenum, GLenum, int); typedef void (WINAPI *T_BT)(GLenum, unsigned);
+    typedef void (WINAPI *T_GTL)(GLenum, int, GLenum, int *); typedef PROC (WINAPI *T_GPA)(LPCSTR); typedef void (WINAPI *T_AT)(GLenum);
+    static const struct { GLenum e; const char *n; int def; } P[] = { {0x2800,"MAG_FILTER",0x2601},{0x2801,"MIN_FILTER",0x2601},{0x2802,"WRAP_S",0x2901},{0x2803,"WRAP_T",0x2901},
+        {0x813C,"BASE_LEVEL",0},{0x813D,"MAX_LEVEL",1000},{0x813A,"MIN_LOD",-1000},{0x813B,"MAX_LOD",1000},{0x84FE,"MAX_ANISOTROPY",1} };
+    T_AT at = (T_AT)(void *)REAL(T_GPA, OGL_wglGetProcAddress)("glActiveTextureARB"); int act = 0, u, i, v, id, en; char l[200];
+    REAL(T_GI, OGL_glGetIntegerv)(0x84E0, &act); lprintf("  active texture unit %d\r\n", act - 0x84C0);
+    for (u = 0; u < 6 && at; u++) {
+        at(0x84C0 + u); id = 0; REAL(T_GI, OGL_glGetIntegerv)(0x8069, &id); en = REAL(T_IS, OGL_glIsEnabled)(0x0DE1);
+        v = 0; REAL(T_GTP, OGL_glGetTexEnviv)(0x2300, 0x2200, &v);
+        lprintf("  unit %d: TEXTURE_2D %d (1D %d 3D %d cube %d rect %d) bound %d env %04x\r\n", u, en, REAL(T_IS, OGL_glIsEnabled)(0x0DE0), REAL(T_IS, OGL_glIsEnabled)(0x806F), REAL(T_IS, OGL_glIsEnabled)(0x8513), REAL(T_IS, OGL_glIsEnabled)(0x84F5), id, v);
+        while (REAL(T_ER, OGL_glGetError)()) ;
+        if (!en) continue;
+        for (i = 0; i < 11; i++) { int w = 0, h = 0, f = 0, bd = 0; REAL(T_GTL, OGL_glGetTexLevelParameteriv)(0x0DE1, i, 0x1000, &w); REAL(T_GTL, OGL_glGetTexLevelParameteriv)(0x0DE1, i, 0x1001, &h);
+            REAL(T_GTL, OGL_glGetTexLevelParameteriv)(0x0DE1, i, 0x1003, &f); REAL(T_GTL, OGL_glGetTexLevelParameteriv)(0x0DE1, i, 0x1005, &bd); if (w || !i) lprintf("    level %d: %dx%d format %04x border %d\r\n", i, w, h, f, bd); }
+        tst("  this unit's TEXTURE_2D on, as is", 0x4100);
+        REAL(T_E, OGL_glDisable)(0x0DE1); tst("  this unit's TEXTURE_2D off", 0x4100); REAL(T_E, OGL_glEnable)(0x0DE1);
+        REAL(T_BT, OGL_glBindTexture)(0x0DE1, 0); tst("  texture 0 bound instead", 0x4100); REAL(T_BT, OGL_glBindTexture)(0x0DE1, id);
+        for (i = 0; i < (int)(sizeof(P) / sizeof(P[0])); i++) {
+            v = -12345; REAL(T_GTP, OGL_glGetTexParameteriv)(0x0DE1, P[i].e, &v); if (REAL(T_ER, OGL_glGetError)()) { lprintf("    %s: not supported\r\n", P[i].n); continue; }
+            lprintf("    %s = %d (%04x)\r\n", P[i].n, v, v & 0xFFFF);
+            if (v != P[i].def) { REAL(T_TP, OGL_glTexParameteri)(0x0DE1, P[i].e, P[i].def); wsprintfA(l, "  %s -> %d", P[i].n, P[i].def); tst(l, 0x4100); REAL(T_TP, OGL_glTexParameteri)(0x0DE1, P[i].e, v); }
+        }
+        tst("  restored", 0x4100);
+    }
+    if (at) at(act);
+    while (REAL(T_ER, OGL_glGetError)()) ;
+}
+static void slow_test(void)
+{
+    typedef HDC (WINAPI *T_DC)(void); typedef HGLRC (WINAPI *T_RC)(void); typedef HGLRC (WINAPI *T_CC)(HDC); typedef BOOL (WINAPI *T_MC)(HDC, HGLRC);
+    typedef BOOL (WINAPI *T_DEL)(HGLRC); typedef int (WINAPI *T_GPF)(HDC); typedef BOOL (WINAPI *T_SPF)(HDC, int, const PIXELFORMATDESCRIPTOR *);
+    typedef int (WINAPI *T_DPF)(HDC, int, UINT, PIXELFORMATDESCRIPTOR *);
+    static const struct { GLenum e; const char *n; } CAP[] = { {0x0B71,"DEPTH_TEST"},{0x0BE2,"BLEND"},{0x0DE1,"TEXTURE_2D"},{0x0B60,"FOG"},{0x0B50,"LIGHTING"},
+        {0x0BC0,"ALPHA_TEST"},{0x0B44,"CULL_FACE"},{0x0C11,"SCISSOR_TEST"},{0x0B90,"STENCIL_TEST"},{0x0BD0,"DITHER"},{0x0BF1,"LOGIC_OP"},{0x0BF2,"COLOR_LOGIC_OP"},
+        {0x809D,"MULTISAMPLE"},{0x803A,"RESCALE_NORMAL"},{0x0BA1,"NORMALIZE"},{0x0B57,"COLOR_MATERIAL"},{0x8037,"POLYGON_OFFSET_FILL"},{0x0B20,"LINE_SMOOTH"},{0x0B41,"POLYGON_SMOOTH"},{0x8620,"VERTEX_PROGRAM"},{0x8920,"FRAGMENT_SHADER_ATI"} };
+    static const struct { GLenum e; const char *n; int c; } GET[] = { {0x0BA2,"VIEWPORT",4},{0x0C10,"SCISSOR_BOX",4},{0x0C01,"DRAW_BUFFER",1},{0x0C02,"READ_BUFFER",1},{0x0C23,"COLOR_WRITEMASK",4},
+        {0x0B72,"DEPTH_WRITEMASK",1},{0x0B98,"STENCIL_WRITEMASK",1},{0x0C40,"RENDER_MODE",1},{0x0D52,"RED_BITS",1},{0x0D55,"ALPHA_BITS",1},{0x0D56,"DEPTH_BITS",1},{0x0D57,"STENCIL_BITS",1},
+        {0x80A8,"SAMPLE_BUFFERS",1},{0x80A9,"SAMPLES",1},{0x0C00,"AUX_BUFFERS",1},{0x0C32,"DOUBLEBUFFER",1},{0x0C33,"STEREO",1} };
+    HDC dc = REAL(T_DC, OGL_wglGetCurrentDC)(); HGLRC rc = REAL(T_RC, OGL_wglGetCurrentContext)(), rc2; HWND w = WindowFromDC(dc), w2; HDC dc2; RECT r;
+    int pf = REAL(T_GPF, OGL_wglGetPixelFormat)(dc), i, k, was[sizeof(CAP) / sizeof(CAP[0])]; char l[400], c[64]; PIXELFORMATDESCRIPTOR d; WNDCLASSA wc;
+    ZeroMemory(&d, sizeof(d)); REAL(T_DPF, OGL_wglDescribePixelFormat)(dc, pf, sizeof(d), &d); GetClassNameA(w, c, 64); GetClientRect(w, &r);
+    lprintf("==== slow glClear self-test: window %08lx class %s client %ldx%ld style %08lx ex %08lx classstyle %08lx, dc %08lx rc %08lx thread %08lx prio %d/%d\r\n", (DWORD)(ULONG_PTR)w, c, r.right, r.bottom,
+            GetWindowLongA(w, GWL_STYLE), GetWindowLongA(w, GWL_EXSTYLE), GetClassLongA(w, GCL_STYLE), (DWORD)(ULONG_PTR)dc, (DWORD)(ULONG_PTR)rc, GetCurrentThreadId(), GetThreadPriority(GetCurrentThread()), (int)GetPriorityClass(GetCurrentProcess()));
+    log_pfd("  current", pf, &d);
+    l[0] = 0; for (i = 0; i < (int)(sizeof(CAP) / sizeof(CAP[0])); i++) if ((was[i] = REAL(T_IS, OGL_glIsEnabled)(CAP[i].e)) != 0) { lstrcatA(l, " "); lstrcatA(l, CAP[i].n); }
+    while (REAL(T_ER, OGL_glGetError)()) ;
+    lprintf("  enabled:%s\r\n", l);
+    for (i = 0; i < (int)(sizeof(GET) / sizeof(GET[0])); i++) { int v[16] = { 0 }; REAL(T_GI, OGL_glGetIntegerv)(GET[i].e, v); lprintf(GET[i].c == 4 ? "  %s %d %d %d %d\r\n" : "  %s %d\r\n", GET[i].n, v[0], v[1], v[2], v[3]); }
+    tst("baseline color+depth", 0x4100); tst("color only", 0x4000); tst("depth only", 0x100); tst("color+depth+stencil", 0x4500);
+    for (i = 0; i < (int)(sizeof(CAP) / sizeof(CAP[0])); i++) if (was[i]) { REAL(T_E, OGL_glDisable)(CAP[i].e); wsprintfA(l, "without %s", CAP[i].n); tst(l, 0x4100); REAL(T_E, OGL_glEnable)(CAP[i].e); }
+    for (i = 0; i < (int)(sizeof(CAP) / sizeof(CAP[0])); i++) if (was[i]) REAL(T_E, OGL_glDisable)(CAP[i].e);
+    tst("all of them off", 0x4100);
+    for (i = 0; i < (int)(sizeof(CAP) / sizeof(CAP[0])); i++) if (was[i]) REAL(T_E, OGL_glEnable)(CAP[i].e);
+    REAL(T_E, OGL_glEnable)(0x0C11); REAL(T_4I, OGL_glScissor)(0, 0, 64, 64); tst("scissored to 64x64", 0x4100); REAL(T_E, OGL_glDisable)(0x0C11);
+    tex_test();
+    if ((rc2 = REAL(T_CC, OGL_wglCreateContext)(dc)) != NULL) {
+        REAL(T_MC, OGL_wglMakeCurrent)(dc, rc2); tst("NEW context, same window", 0x4100); REAL(T_MC, OGL_wglMakeCurrent)(dc, rc); REAL(T_DEL, OGL_wglDeleteContext)(rc2); }
+    ZeroMemory(&wc, sizeof(wc)); wc.style = CS_OWNDC; wc.lpfnWndProc = tst_wp; wc.hInstance = g_self; wc.lpszClassName = "GFXOGLT"; RegisterClassA(&wc);
+    for (k = 0; k < 2; k++) {              /* k=0: the program's own format; k=1: format 5 */
+        int f2 = k ? 5 : pf; w2 = CreateWindowExA(0, "GFXOGLT", "t", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 20, 20, 854, 480, NULL, NULL, g_self, NULL); dc2 = GetDC(w2);
+        ZeroMemory(&d, sizeof(d)); REAL(T_DPF, OGL_wglDescribePixelFormat)(dc2, f2, sizeof(d), &d);
+        if (REAL(T_SPF, OGL_wglSetPixelFormat)(dc2, f2, &d) && (rc2 = REAL(T_CC, OGL_wglCreateContext)(dc2)) != NULL) {
+            REAL(T_MC, OGL_wglMakeCurrent)(dc2, rc2); wsprintfA(l, "NEW window + context, format %d", f2); tst(l, 0x4100); REAL(T_MC, OGL_wglMakeCurrent)(dc, rc); REAL(T_DEL, OGL_wglDeleteContext)(rc2);
+        } else lprintf("  new window, format %d: failed (%lu)\r\n", f2, GetLastError());
+        ReleaseDC(w2, dc2); DestroyWindow(w2);
+    }
+    REAL(T_MC, OGL_wglMakeCurrent)(dc, rc); tst("the program's own again", 0x4100); lputs("==== self-test end\r\n");
+}
+void WINAPI glClear(GLenum mask)
+{
+    static LONG n; static int slow, nslow, done; LARGE_INTEGER t; DWORD u;
+    if (!g_qf.QuadPart) QueryPerformanceFrequency(&g_qf);
+    QueryPerformanceCounter(&t); REAL(T_E, OGL_glClear)(mask); u = t_us(t);
+    if (++n <= 12) lprintf("glClear #%ld mask %04x: %lu us\r\n", n, mask, u);
+    if (u > 100000) { slow++; nslow++; } else slow = 0;
+    if ((slow >= 3 && !done) || (done == 1 && nslow >= 40)) { done++; slow_test(); }   /* once early, once later in the program */
+}
+
+/* ------------------------------------------------------------------ texture LOD limits (ATI Windows 9x driver)
+ * ATI's Windows 9x driver (1.3.4067) draws in software - clears included, ~500 ms each - while a texture with a
+ * GL_TEXTURE_MIN_LOD / MAX_LOD other than the default is in use; GL_TEXTURE_MAX_LEVEL has no such effect
+ * (tools/glmaxlvl.c). So on that driver the LOD limits are not passed on: MAX_LOD n becomes MAX_LEVEL
+ * min(the program's MAX_LEVEL, BASE_LEVEL + n rounded up). MIN_LOD is dropped: up to 0 it changes nothing visible, above
+ * 0 the texture is drawn sharper than asked. Other drivers: passed through unchanged. */
+#define GL_TEXTURE_2D_ 0x0DE1
+#define NTEXP 16384
+static struct { float maxlod; int maxlvl, base; BYTE used; } g_tp[NTEXP];      /* by texture name; names above: passed on */
+typedef void (WINAPI *T_TPI)(GLenum, GLenum, int); typedef void (WINAPI *T_TPF)(GLenum, GLenum, float);
+typedef void (WINAPI *T_TPIV)(GLenum, GLenum, const int *); typedef void (WINAPI *T_TPFV)(GLenum, GLenum, const float *);
+static int lod_quirk(void)
+{
+    static int q = -1; typedef const GLubyte *(WINAPI *T)(GLenum); const char *v, *p;
+    if (q >= 0) return q;
+    v = (const char *)REAL(T, OGL_glGetString)(GL_VENDOR); p = (const char *)REAL(T, OGL_glGetString)(GL_VERSION);
+    if (!v || !p) return 0;                                    /* no current context yet: ask again next time */
+    q = 0; if (v[0] == 'A' && v[1] == 'T' && v[2] == 'I') for (; *p; p++) if (p[0] == 'W' && p[1] == 'i' && p[2] == 'n' && p[3] == '9' && p[4] == 'x') q = 1;
+    lprintf("texture LOD limits: %s\r\n", q ? "replaced by MAX_LEVEL (this driver draws in software with them)" : "passed on");
+    return q;
+}
+static int tp_set(GLenum tgt, GLenum pn, float v)               /* 1 = handled here */
+{
+    int id = 0, m; static LONG n;
+    if (pn != 0x813A && pn != 0x813B && pn != 0x813C && pn != 0x813D) return 0;
+    if (tgt != GL_TEXTURE_2D_ || !lod_quirk()) return 0;
+    REAL(T_GI, OGL_glGetIntegerv)(0x8069, &id);
+    if (id < 0 || id >= NTEXP) return 0;
+    if (!g_tp[id].used) { g_tp[id].used = 1; g_tp[id].maxlod = 1000; g_tp[id].maxlvl = 1000; g_tp[id].base = 0; }
+    if (pn == 0x813A) { if (v > 0 && InterlockedIncrement(&n) <= 8) lprintf("texture %d: MIN_LOD %d dropped\r\n", id, (int)v); return 1; }
+    if (pn == 0x813B) g_tp[id].maxlod = v; else if (pn == 0x813C) g_tp[id].base = (int)v; else g_tp[id].maxlvl = (int)v;
+    if (pn == 0x813C) REAL(T_TPI, OGL_glTexParameteri)(tgt, pn, (int)v);
+    m = g_tp[id].maxlvl;
+    if (g_tp[id].maxlod < 1000) { int k = (int)g_tp[id].maxlod; if (k < g_tp[id].maxlod) k++; if (k < 0) k = 0; if (g_tp[id].base + k < m) m = g_tp[id].base + k; }
+    REAL(T_TPI, OGL_glTexParameteri)(tgt, 0x813D, m);
+    return 1;
+}
+void WINAPI glTexParameteri(GLenum t, GLenum p, int v) { if (!tp_set(t, p, (float)v)) REAL(T_TPI, OGL_glTexParameteri)(t, p, v); }
+void WINAPI glTexParameterf(GLenum t, GLenum p, float v) { if (!tp_set(t, p, v)) REAL(T_TPF, OGL_glTexParameterf)(t, p, v); }
+void WINAPI glTexParameteriv(GLenum t, GLenum p, const int *v) { if (!v || !tp_set(t, p, (float)v[0])) REAL(T_TPIV, OGL_glTexParameteriv)(t, p, v); }
+void WINAPI glTexParameterfv(GLenum t, GLenum p, const float *v) { if (!v || !tp_set(t, p, v[0])) REAL(T_TPFV, OGL_glTexParameterfv)(t, p, v); }
+void WINAPI glDeleteTextures(int n, const unsigned *ids)
+{
+    typedef void (WINAPI *T)(int, const unsigned *); int i;
+    if (ids) for (i = 0; i < n; i++) if (ids[i] < NTEXP) g_tp[ids[i]].used = 0;
+    REAL(T, OGL_glDeleteTextures)(n, ids);
+}
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 {
     (void)res;

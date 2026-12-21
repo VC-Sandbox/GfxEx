@@ -210,18 +210,6 @@ _glCallLists:
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
-    .globl _glClear
-    .def _glClear; .scl 2; .type 32; .endef
-    .align 4
-_glClear:
-    movl _ogl_slot+68, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $17
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
     .globl _glClearAccum
     .def _glClearAccum; .scl 2; .type 32; .endef
     .align 4
@@ -807,18 +795,6 @@ _glDeleteLists:
     jz 1f
     jmp *%eax
 1:  pushl $66
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glDeleteTextures
-    .def _glDeleteTextures; .scl 2; .type 32; .endef
-    .align 4
-_glDeleteTextures:
-    movl _ogl_slot+268, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $67
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
@@ -3711,54 +3687,6 @@ _glTexImage2D:
     jz 1f
     jmp *%eax
 1:  pushl $309
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glTexParameterf
-    .def _glTexParameterf; .scl 2; .type 32; .endef
-    .align 4
-_glTexParameterf:
-    movl _ogl_slot+1240, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $310
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glTexParameterfv
-    .def _glTexParameterfv; .scl 2; .type 32; .endef
-    .align 4
-_glTexParameterfv:
-    movl _ogl_slot+1244, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $311
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glTexParameteri
-    .def _glTexParameteri; .scl 2; .type 32; .endef
-    .align 4
-_glTexParameteri:
-    movl _ogl_slot+1248, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $312
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glTexParameteriv
-    .def _glTexParameteriv; .scl 2; .type 32; .endef
-    .align 4
-_glTexParameteriv:
-    movl _ogl_slot+1252, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $313
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
