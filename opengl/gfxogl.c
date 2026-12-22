@@ -372,6 +372,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
         g_self = inst; DisableThreadLibraryCalls(inst);
         InitializeCriticalSection(&g_cs);
         log_open();
+        /* The real opengl32.dll now, not at the first call: Windows 98 answers LoadLibrary("opengl32") with the one of two modules of
+         * that name whose loading FINISHED last. LWJGL 3 asks by name after GLFW has used this layer, and would get the real one. */
+        load_real();
     } else if (reason == DLL_PROCESS_DETACH && g_log != INVALID_HANDLE_VALUE) {
         lprintf("process detach: wglGetProcAddress names %d (driver has %d, lacks %d)\r\n", g_nseen, g_have, g_lack);
         CloseHandle(g_log); g_log = INVALID_HANDLE_VALUE;

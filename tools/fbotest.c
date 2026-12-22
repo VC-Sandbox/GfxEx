@@ -25,7 +25,7 @@ static void rect(float x0, float y0, float x1, float y1, float r, float g, float
 static void show(U t, float x0, float y0, float x1, float y1) { glEnable(0x0DE1); glBindTexture(0x0DE1, t); quad(x0, y0, x1, y1); glDisable(0x0DE1); }
 static void want(const char *what, int x, int y, U rgb)
 {
-    BYTE p[4] = { 0 }; int i, ok = 1; glReadPixels(x, y, 1, 1, 0x1908, 0x1401, p); checks++;
+    BYTE p[4] = { 0 }; int i, ok = 1; glFinish(); glReadPixels(x, y, 1, 1, 0x1908, 0x1401, p); glReadPixels(x, y, 1, 1, 0x1908, 0x1401, p);      /* ATI's Windows 98 driver: the first read after drawing can give the picture before */ checks++;
     for (i = 0; i < 3; i++) if (abs(p[i] - (int)(rgb >> (16 - 8 * i) & 255)) > 12) ok = 0;
     if (!ok) fails++;
     fprintf(o, "%s %-46s (%3d,%3d) %02x%02x%02x want %06x\n", ok ? "PASS" : "FAIL", what, x, y, p[0], p[1], p[2], rgb);

@@ -45,7 +45,7 @@ static U prog[8]; static int mvp[8];
 typedef struct { float x, y, z; BYTE c[4]; float u, v; } VT;
 static void want(const char *n, const char *what, int x, int y, U rgb)
 {
-    BYTE p[4] = { 0 }; int i, ok = 1; glReadPixels(x, y, 1, 1, 0x1908, 0x1401, p); checks++; for (i = 0; i < 3; i++) if (abs(p[i] - (int)(rgb >> (16 - 8 * i) & 255)) > 6) ok = 0;
+    BYTE p[4] = { 0 }; int i, ok = 1; glFinish(); glReadPixels(x, y, 1, 1, 0x1908, 0x1401, p); glReadPixels(x, y, 1, 1, 0x1908, 0x1401, p);      /* ATI's Windows 98 driver: the first read after drawing can give the picture before */ checks++; for (i = 0; i < 3; i++) if (abs(p[i] - (int)(rgb >> (16 - 8 * i) & 255)) > 6) ok = 0;
     if (!ok) fails++;
     fprintf(o, "%s %-24s %-26s %02x%02x%02x want %06x\n", ok ? "PASS" : "FAIL", n, what, p[0], p[1], p[2], rgb);
 }

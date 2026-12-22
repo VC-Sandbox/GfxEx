@@ -42,6 +42,8 @@ static int has_ext(const char *list, const char *name)
     return 0;
 }
 static const char *real_ext(void) { typedef const GLubyte *(WINAPI *T)(GLenum); return (const char *)REAL(T, OGL_glGetString)(GL_EXTENSIONS); }
+/* LWJGL 3 opens its window with GLFW, before its own OpenGL library is loaded; the 32-bit files have a "32" in their names */
+static int lwjgl3(void) { return GetModuleHandleA("glfw32.dll") || GetModuleHandleA("glfw.dll") || GetModuleHandleA("lwjgl_opengl32.dll") || GetModuleHandleA("lwjgl_opengl.dll"); }
 /* 1 = this program gets framebuffer objects from the layer: the driver has none, and the program is one that stops without
  * them - Minecraft 1.13 / 1.14 (LWJGL 3) or a cocos2d-x game. Minecraft up to 1.12 (LWJGL 2) draws without and is faster so.
  * GFXEX_FBO=1 / 0 in the environment: always / never; 2: also on a driver that has them (for tests) */
@@ -54,7 +56,7 @@ static int fbo_mode(void)
     g_win_keep = GetModuleHandleA("libcocos2d.dll") != NULL || force > 0;
     g_npot = force == 2 || !has_ext(e, "GL_ARB_texture_non_power_of_two");
     if (force != 2 && (has_ext(e, "GL_EXT_framebuffer_object") || has_ext(e, "GL_ARB_framebuffer_object"))) g_fbo = 0;
-    else g_fbo = force >= 0 ? force != 0 : GetModuleHandleA("lwjgl_opengl.dll") != NULL || GetModuleHandleA("libcocos2d.dll") != NULL;
+    else g_fbo = force >= 0 ? force != 0 : lwjgl3() || GetModuleHandleA("libcocos2d.dll") != NULL;
     if (!g_fbo) g_npot = 0;                                      /* other programs: nothing changes */
     lprintf("framebuffer objects: %s%s\r\n", g_fbo ? "from this layer (drawn in the back buffer, then copied)" : "not provided", g_npot ? ", non-power-of-two textures padded" : "");
     return g_fbo;
