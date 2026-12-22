@@ -111,5 +111,6 @@ int main(int c, char **v)
         glBindTexture(0x0DE1, t4); glTexImage2D(0x0DE1, 0, 0x8058, 64, 64, 0, 0x1908, 0x1401, mip); glPixelStorei(0x0CF2, 100); glPixelStorei(0x0CF3, 5); glPixelStorei(0x0D02, 100); glPixelStorei(0x0D03, 5); glGenerateMipmapEXT(0x0DE1); glPixelStorei(0x0CF2, 0); glPixelStorei(0x0CF3, 0); glPixelStorei(0x0D02, 0); glPixelStorei(0x0D03, 0);
         glClear(0x4000); show(t4, -1, -1, -0.9f, -0.85f); want("mipmaps with a row length set", 7, 7, 0x808080); }
     i = glGetError(); checks++; if (i) { fails++; fprintf(o, "FAIL glGetError %04x\n", i); }
+    {   BOOL(WINAPI *dl)(HGLRC) = (void *)GetProcAddress(m, "wglDeleteContext"); mc(NULL, NULL); dl(rc); ReleaseDC(w, dc); DestroyWindow(w); }      /* not left to the driver's process detach */
     fprintf(o, "done, %d of %d failed\n", fails, checks); fclose(o); return fails;
 }

@@ -131,5 +131,6 @@ again:
     if (!sec && round < 2) {      /* the same in a new context: a game that changes to full screen deletes the old one first; then the other order */
         BOOL(WINAPI *dcx)(HGLRC) = (void *)GetProcAddress(m, "wglDeleteContext"); HGLRC n; round++; if (round == 1) { mc(NULL, NULL); dcx(rc); rc = cc(dc); i = rc && mc(dc, rc); } else { n = cc(dc); i = n && mc(dc, n); dcx(rc); rc = n; }
         if (i) { fprintf(o, "new context, %s\n", round == 1 ? "old one deleted before" : "old one deleted after"); goto again; } fails++; fprintf(o, "FAIL no new context\n"); }
+    {   BOOL(WINAPI *dl)(HGLRC) = (void *)GetProcAddress(m, "wglDeleteContext"); mc(NULL, NULL); dl(rc); ReleaseDC(w, dc); DestroyWindow(w); }      /* not left to the driver's process detach */
     fprintf(o, "done, %d of %d failed\n", fails, checks); fclose(o); if (sec && c > 7) ChangeDisplaySettingsA(NULL, 0); return fails;
 }
