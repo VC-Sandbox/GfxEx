@@ -18,7 +18,7 @@ F(void, glClear, (U)) F(void, glClearColor, (float, float, float, float)) F(void
 F(void, glEnable, (U)) F(void, glDisable, (U)) F(void, glBindTexture, (U, U)) F(void, glGenTextures, (int, U *)) F(void, glTexImage2D, (U, int, int, int, int, int, U, U, const void *)) F(void, glTexParameteri, (U, U, int))
 F(void, glViewport, (int, int, int, int)) F(void, glReadPixels, (int, int, int, int, U, U, void *)) F(U, glGetError, (void)) F(void, glMatrixMode, (U)) F(void, glLoadIdentity, (void)) F(void, glScalef, (float, float, float))
 F(void, glGetFloatv, (U, float *)) F(void, glVertexPointer, (int, U, int, const void *)) F(void, glTexCoordPointer, (int, U, int, const void *)) F(void, glEnableClientState, (U)) F(void, glDrawArrays, (U, int, int)) F(const char *, glGetString, (U))
-F(void, glScissor, (int, int, int, int)) F(void, glFinish, (void)) F(void, glTexSubImage2D, (U, int, int, int, int, int, U, U, const void *))
+F(void, glGetTexImage, (U, int, U, U, void *)) F(void, glGetTexLevelParameteriv, (U, int, U, int *)) F(void, glPixelStorei, (U, int)) F(void, glScissor, (int, int, int, int)) F(void, glFinish, (void)) F(void, glTexSubImage2D, (U, int, int, int, int, int, U, U, const void *))
 F(void, glGenFramebuffersEXT, (int, U *)) F(void, glBindFramebufferEXT, (U, U)) F(void, glFramebufferTexture2DEXT, (U, U, U, U, int)) F(U, glCheckFramebufferStatusEXT, (U)) F(void, glGenerateMipmapEXT, (U)) F(void, glGenRenderbuffersEXT, (int, U *)) F(void, glBindRenderbufferEXT, (U, U)) F(void, glRenderbufferStorageEXT, (U, U, int, int)) F(void, glFramebufferRenderbufferEXT, (U, U, U, U))
 static void quad(float x0, float y0, float x1, float y1) { glBegin(7); glTexCoord2f(0, 0); glVertex2f(x0, y0); glTexCoord2f(1, 0); glVertex2f(x1, y0); glTexCoord2f(1, 1); glVertex2f(x1, y1); glTexCoord2f(0, 1); glVertex2f(x0, y1); glEnd(); }
 static void rect(float x0, float y0, float x1, float y1, float r, float g, float b) { glDisable(0x0DE1); glColor4f(r, g, b, 1); quad(x0, y0, x1, y1); glColor4f(1, 1, 1, 1); }
@@ -46,7 +46,7 @@ int main(int c, char **v)
     AdjustWindowRect(&r, WS_POPUP, FALSE); w = CreateWindowA("STATIC", "fbotest", WS_POPUP | WS_VISIBLE, 60, 60, W, H, 0, 0, 0, 0); dc = GetDC(w); memset(&d, 0, sizeof d); d.nSize = sizeof d; d.nVersion = 1; d.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER; d.cColorBits = 32; d.cAlphaBits = 8; d.cDepthBits = 24;
     sp(dc, cp(dc, &d), &d); rc = cc(dc); if (!rc || !mc(dc, rc)) { fprintf(o, "no context\n"); return 3; }
 #define L(n) n = (T_##n)G(#n);
-    L(glClear) L(glClearColor) L(glBegin) L(glEnd) L(glVertex2f) L(glTexCoord2f) L(glColor4f) L(glEnable) L(glDisable) L(glBindTexture) L(glGenTextures) L(glTexImage2D) L(glTexParameteri) L(glViewport) L(glReadPixels) L(glGetError) L(glMatrixMode) L(glLoadIdentity) L(glScalef) L(glGetFloatv) L(glVertexPointer) L(glTexCoordPointer) L(glEnableClientState) L(glDrawArrays) L(glGetString) L(glScissor) L(glFinish) L(glTexSubImage2D)
+    L(glClear) L(glClearColor) L(glBegin) L(glEnd) L(glVertex2f) L(glTexCoord2f) L(glColor4f) L(glEnable) L(glDisable) L(glBindTexture) L(glGenTextures) L(glTexImage2D) L(glTexParameteri) L(glViewport) L(glReadPixels) L(glGetError) L(glMatrixMode) L(glLoadIdentity) L(glScalef) L(glGetFloatv) L(glVertexPointer) L(glTexCoordPointer) L(glEnableClientState) L(glDrawArrays) L(glGetString) L(glGetTexImage) L(glGetTexLevelParameteriv) L(glPixelStorei) L(glScissor) L(glFinish) L(glTexSubImage2D)
     fprintf(o, "%s, %s; EXT_framebuffer_object %s\n", glGetString(0x1F01), glGetString(0x1F02), strstr(glGetString(0x1F03), "GL_EXT_framebuffer_object") ? "listed" : "NOT listed");
     L(glGenFramebuffersEXT) L(glBindFramebufferEXT) L(glFramebufferTexture2DEXT) L(glCheckFramebufferStatusEXT) L(glGenerateMipmapEXT) L(glGenRenderbuffersEXT) L(glBindRenderbufferEXT) L(glRenderbufferStorageEXT) L(glFramebufferRenderbufferEXT)
     if (fails) { fprintf(o, "done, %d failed\n", fails); return fails; }
@@ -71,6 +71,14 @@ int main(int c, char **v)
     glMatrixMode(0x1702); glLoadIdentity(); glScalef(0.4f, 0.4f, 1); glMatrixMode(0x1700); glClear(0x4000); show(t3, -1, -1, 1, 1); want("101x67, own texture matrix: far corner", W - 5, H - 5, 0xFFFF80); glGetFloatv(0x0BA8, mt); checks++; if (mt[0] < 0.39f || mt[0] > 0.41f) { fails++; fprintf(o, "FAIL texture matrix not put back: %f\n", mt[0]); }
     glMatrixMode(0x1702); glLoadIdentity(); glMatrixMode(0x1700);
     {   static const float vtx[8] = { -1, -1, 1, -1, 1, 1, -1, 1 }, tc[8] = { 0, 0, 1, 0, 1, 1, 0, 1 }; glClear(0x4000); glEnable(0x0DE1); glEnableClientState(0x8074); glEnableClientState(0x8078); glVertexPointer(2, 0x1406, 0, vtx); glTexCoordPointer(2, 0x1406, 0, tc); glDrawArrays(7, 0, 4); glDisable(0x0DE1); want("101x67 by arrays: upper right", W - 2, H - 2, 0x000080); want("101x67 by arrays: lower left", 3, 3, 0xFFFF80); }
+    /* 4b. read back: exactly w x h, nothing written behind it (Minecraft's picture of a new world) */
+    {   int gw = 0, gh = 0, n = 101 * 67 * 4, bad = 0, k; BYTE *b = malloc(n + 4096); glBindTexture(0x0DE1, t3); glGetTexLevelParameteriv(0x0DE1, 0, 0x1000, &gw); glGetTexLevelParameteriv(0x0DE1, 0, 0x1001, &gh);
+        memset(b, 0xA5, n + 4096); glGetTexImage(0x0DE1, 0, 0x1908, 0x1401, b); for (k = 0; k < 4096; k++) if (b[n + k] != 0xA5) bad = 1; checks += 3;
+        if (gw != 101 || gh != 67) { fails++; fprintf(o, "FAIL size of 101x67 given as %dx%d\n", gw, gh); }
+        if (bad) { fails++; fprintf(o, "FAIL read back of 101x67 writes behind its end\n"); }
+        if (memcmp(b, px, n)) { fails++; fprintf(o, "FAIL read back of 101x67 differs\n"); }
+        memset(b, 0xA5, n + 4096); glGetTexImage(0x0DE1, 0, 0x1907, 0x1401, b); checks++; if (b[304 * 66 + 100 * 3 + 2] != 128 || b[304 * 67] != 0xA5 || b[303] != 0xA5) { fails++; fprintf(o, "FAIL read back as RGB with rows of 304 bytes\n"); }
+        free(b); }
     /* 5. mipmaps: black and white columns become grey when small */
     for (i = 0; i < 64 * 64; i++) { mip[4 * i] = mip[4 * i + 1] = mip[4 * i + 2] = (i & 1) ? 255 : 0; mip[4 * i + 3] = 255; }
     glGenTextures(1, &t4); glBindTexture(0x0DE1, t4); glTexParameteri(0x0DE1, 0x2801, 0x2700); glTexParameteri(0x0DE1, 0x2800, 0x2600); glTexImage2D(0x0DE1, 0, 0x8058, 64, 64, 0, 0x1908, 0x1401, mip); glGenerateMipmapEXT(0x0DE1); glClear(0x4000); show(t4, -1, -1, -0.9f, -0.85f); want("mipmap made: grey", 6, 6, 0x808080);

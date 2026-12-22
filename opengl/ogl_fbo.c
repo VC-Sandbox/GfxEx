@@ -248,6 +248,38 @@ void WINAPI glCallList(unsigned l) { if (g_fbo > 0) { fb_draws(0); coords_push()
 void WINAPI glCallLists(int n, GLenum t, const void *l) { typedef void (WINAPI *T)(int, GLenum, const void *); if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(T, OGL_glCallLists)(n, t, l); if (g_scaled) coords_pop(); }
 void WINAPI glBegin(GLenum m) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glBegin, m); }
 void WINAPI glEnd(void) { GL0(glEnd); if (g_scaled) coords_pop(); }
+/* reading a padded texture back: the program must get the w x h it knows, not the larger one behind it */
+static int pixel_bytes(GLenum f, GLenum t)
+{
+    int n = f == 0x1908 || f == 0x80E1 ? 4 : f == 0x1907 || f == 0x80E0 ? 3 : f == 0x190A ? 2 : 1;     /* RGBA BGRA, RGB BGR, LUMINANCE_ALPHA, one channel */
+    switch (t) { case 0x1400: case 0x1401: return n; case 0x1402: case 0x1403: return 2 * n; case 0x1404: case 0x1405: case 0x1406: return 4 * n;
+    case 0x8035: case 0x8036: case 0x8367: case 0x8368: return 4; case 0x8033: case 0x8034: case 0x8363: case 0x8364: case 0x8365: case 0x8366: return 2; case 0x8032: case 0x8362: return 1; }
+    return 0;
+}
+void WINAPI glGetTexImage(GLenum tgt, int lvl, GLenum fmt, GLenum type, void *px)
+{
+    typedef void (WINAPI *TG)(GLenum, int, GLenum, GLenum, void *); typedef void (WINAPI *TS)(GLenum, int); int t = 0, bpp;
+    if (g_npot_any && tgt == GLT_TEXTURE_2D) REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t);
+    if (t > 0 && t < TX_MAX && g_tx[t].w) {
+        int w = g_tx[t].w, h = g_tx[t].h, pw = g_tx[t].pw, ph = g_tx[t].ph, al = 4, rl = 0, y; DWORD s, d; BYTE *b;
+        if (lvl || !px || !(bpp = pixel_bytes(fmt, type))) { lprintf("glGetTexImage of padded texture %d: level %d format %04x type %04x not done\r\n", t, lvl, fmt, type); return; }
+        REAL(P_IV, OGL_glGetIntegerv)(0x0D05, &al); REAL(P_IV, OGL_glGetIntegerv)(0x0D02, &rl); if (al < 1) al = 1;
+        s = pw * bpp; d = ((rl > 0 ? rl : w) * bpp + al - 1) / al * al;
+        if (!(b = (BYTE *)HeapAlloc(GetProcessHeap(), 0, s * ph))) return;
+        REAL(TS, OGL_glPixelStorei)(0x0D05, 1); REAL(TS, OGL_glPixelStorei)(0x0D02, 0); REAL(TG, OGL_glGetTexImage)(tgt, 0, fmt, type, b); REAL(TS, OGL_glPixelStorei)(0x0D05, al); REAL(TS, OGL_glPixelStorei)(0x0D02, rl);
+        for (y = 0; y < h; y++) CopyMemory((BYTE *)px + y * d, b + y * s, w * bpp);
+        HeapFree(GetProcessHeap(), 0, b); return;
+    }
+    REAL(TG, OGL_glGetTexImage)(tgt, lvl, fmt, type, px);
+}
+static int padded_size(GLenum tgt, int lvl, GLenum p, int *v)
+{
+    int t = 0; if (!g_npot_any || tgt != GLT_TEXTURE_2D || lvl || !v || (p != 0x1000 && p != 0x1001)) return 0;
+    REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t); if (t <= 0 || t >= TX_MAX || !g_tx[t].w) return 0;
+    *v = p == 0x1000 ? g_tx[t].w : g_tx[t].h; return 1;
+}
+void WINAPI glGetTexLevelParameteriv(GLenum tgt, int lvl, GLenum p, int *v) { typedef void (WINAPI *T)(GLenum, int, GLenum, int *); if (!padded_size(tgt, lvl, p, v)) REAL(T, OGL_glGetTexLevelParameteriv)(tgt, lvl, p, v); }
+void WINAPI glGetTexLevelParameterfv(GLenum tgt, int lvl, GLenum p, float *v) { typedef void (WINAPI *T)(GLenum, int, GLenum, float *); int i; if (padded_size(tgt, lvl, p, &i)) *v = (float)i; else REAL(T, OGL_glGetTexLevelParameterfv)(tgt, lvl, p, v); }
 static void fbo_clear(GLenum mask)
 {
     GLubyte cm[4] = { 1, 1, 1, 1 }; int full = 0;
@@ -264,6 +296,6 @@ static const struct { const char *n; void *f; } FBO_FN[] = {
 #undef X
     { "glActiveTexture", (void *)x_glActiveTexture }, { "glActiveTextureARB", (void *)x_glActiveTexture },
     { "glBindTexture", (void *)glBindTexture }, { "glTexImage2D", (void *)glTexImage2D }, { "glDrawArrays", (void *)glDrawArrays }, { "glDrawElements", (void *)glDrawElements },
-    { "glCallList", (void *)glCallList }, { "glCallLists", (void *)glCallLists }, { "glBegin", (void *)glBegin }, { "glEnd", (void *)glEnd },
+    { "glCallList", (void *)glCallList }, { "glCallLists", (void *)glCallLists }, { "glBegin", (void *)glBegin }, { "glEnd", (void *)glEnd }, { "glGetTexImage", (void *)glGetTexImage }, { "glGetTexLevelParameteriv", (void *)glGetTexLevelParameteriv }, { "glGetTexLevelParameterfv", (void *)glGetTexLevelParameterfv },
 };
 static void *fbo_proc(const char *name) { int i; if ((ULONG_PTR)name <= 0xFFFF || !fbo_mode()) return NULL; for (i = 0; i < (int)(sizeof FBO_FN / sizeof FBO_FN[0]); i++) if (!lstrcmpA(FBO_FN[i].n, name)) return FBO_FN[i].f; return NULL; }

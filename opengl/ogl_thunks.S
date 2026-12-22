@@ -1446,42 +1446,6 @@ _glGetTexGeniv:
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
-    .globl _glGetTexImage
-    .def _glGetTexImage; .scl 2; .type 32; .endef
-    .align 4
-_glGetTexImage:
-    movl _ogl_slot+524, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $131
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glGetTexLevelParameterfv
-    .def _glGetTexLevelParameterfv; .scl 2; .type 32; .endef
-    .align 4
-_glGetTexLevelParameterfv:
-    movl _ogl_slot+528, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $132
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glGetTexLevelParameteriv
-    .def _glGetTexLevelParameteriv; .scl 2; .type 32; .endef
-    .align 4
-_glGetTexLevelParameteriv:
-    movl _ogl_slot+532, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $133
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
     .globl _glGetTexParameterfv
     .def _glGetTexParameterfv; .scl 2; .type 32; .endef
     .align 4
