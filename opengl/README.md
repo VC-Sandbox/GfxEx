@@ -67,4 +67,13 @@ Only programs that stop without framebuffer objects get this (LWJGL 3 or cocos2d
 off). Limits: no framebuffer larger than the window, one colour texture, depth is lost when changing framebuffers.
 `tools/fbotest.c` checks 54 results; under Wine all are right with the layer (`GFXEX_FBO=2`) and with the driver's own.
 
+## OpenGL 2.0 for cocos2d-x 2.x games (2026-12-22, `ogl_glsl.c`)
+
+These games (Geometry Dash for one) draw everything with eight tiny GLSL programs: position x matrix, a colour, one texture.
+The fixed functions of OpenGL 1.x do exactly that, so the layer recognises each program by its text (names and layout may
+differ) and hands its attributes, matrix, colour and alpha limit to the fixed functions; nothing is compiled. An unknown fragment
+shader is drawn as colour x texture and logged. Active only when `libcocos2d.dll` is loaded and the driver has no GLSL
+(`GFXEX_GL20=1` / `0` forces it). `tools/glsltest.c` checks 48 results, with its own and with the engine's original
+sources: all right under Wine, the same as the driver's own GLSL. Not yet tried with a game or on the real card.
+
 Tools: `glpfspeed.c` (clear / quad / swap time of every pixel format), `glstress.c` (long GPU load), `glmaxlvl.c`.

@@ -186,6 +186,11 @@ const GLubyte *WINAPI glGetString(GLenum name)
         if (!x && (x = (char *)HeapAlloc(GetProcessHeap(), 0, n + 64)) != NULL) { lstrcpyA(x, (const char *)r); if (n && x[n - 1] != ' ') lstrcatA(x, " "); lstrcatA(x, "GL_EXT_framebuffer_object "); }
         if (x) r = (const GLubyte *)x;
     }
+    if (glsl_mode()) {
+        static char ver[120];
+        if (name == GL_VERSION && r) { wsprintfA(ver, "2.0 GfxEx (driver %.80s)", (const char *)r); r = (const GLubyte *)ver; }
+        if (name == GL_SHADING_LANGUAGE_VERSION) r = (const GLubyte *)"1.10 GfxEx";
+    }
     int k = name == GL_VENDOR ? 0 : name == GL_RENDERER ? 1 : name == GL_VERSION ? 2 : name == GL_EXTENSIONS ? 3 :
             name == GL_SHADING_LANGUAGE_VERSION ? 4 : -1;
     if (k < 0) { lprintf("glGetString(%04x) -> %s\r\n", name, r ? "(string)" : "NULL"); return r; }
@@ -206,6 +211,7 @@ PROC WINAPI wglGetProcAddress(LPCSTR name)
 {
     typedef PROC (WINAPI *T)(LPCSTR);
     PROC r = (PROC)fbo_proc(name);
+    if (!r) r = (PROC)glsl_proc(name);
     if (!r) r = REAL(T, OGL_wglGetProcAddress)(name);
     if ((ULONG_PTR)name > 0xFFFF) {
         DWORD h = hash(name); int i, dup = 0;

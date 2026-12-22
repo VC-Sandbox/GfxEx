@@ -238,8 +238,10 @@ void WINAPI glTexImage2D(GLenum tgt, int lvl, int ifmt, int w, int h, int border
     }
     REAL(P_TI2, OGL_glTexImage2D)(tgt, lvl, ifmt, w, h, border, fmt, type, px);
 }
-void WINAPI glDrawArrays(GLenum m, int first, int n) { if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(P_DA, OGL_glDrawArrays)(m, first, n); if (g_scaled) coords_pop(); }
-void WINAPI glDrawElements(GLenum m, int n, GLenum t, const void *i) { if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(P_DE, OGL_glDrawElements)(m, n, t, i); if (g_scaled) coords_pop(); }
+#include "ogl_glsl.c"
+#define BEFORE_DRAW() do { if (g_fbo > 0) fb_draws(0); if (g_glsl > 0 && g_prog) glsl_apply(); else if (g_fbo > 0) coords_push(); } while (0)
+void WINAPI glDrawArrays(GLenum m, int first, int n) { BEFORE_DRAW(); REAL(P_DA, OGL_glDrawArrays)(m, first, n); if (g_scaled) coords_pop(); }
+void WINAPI glDrawElements(GLenum m, int n, GLenum t, const void *i) { BEFORE_DRAW(); REAL(P_DE, OGL_glDrawElements)(m, n, t, i); if (g_scaled) coords_pop(); }
 void WINAPI glCallList(unsigned l) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glCallList, l); if (g_scaled) coords_pop(); }
 void WINAPI glCallLists(int n, GLenum t, const void *l) { typedef void (WINAPI *T)(int, GLenum, const void *); if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(T, OGL_glCallLists)(n, t, l); if (g_scaled) coords_pop(); }
 void WINAPI glBegin(GLenum m) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glBegin, m); }

@@ -1242,18 +1242,6 @@ _glGetFloatv:
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
-    .globl _glGetIntegerv
-    .def _glGetIntegerv; .scl 2; .type 32; .endef
-    .align 4
-_glGetIntegerv:
-    movl _ogl_slot+448, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $112
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
     .globl _glGetLightfv
     .def _glGetLightfv; .scl 2; .type 32; .endef
     .align 4
