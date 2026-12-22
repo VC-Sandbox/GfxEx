@@ -97,12 +97,23 @@ static void coords_pop(void)
     g_scaled = 0;
 }
 
+/* the program's pixel store settings out of the way for a transfer of the layer's own, and back */
+static const GLenum PSTORE[8] = { 0x0D02, 0x0D03, 0x0D04, 0x0D05, 0x0CF2, 0x0CF3, 0x0CF4, 0x0CF5 };       /* pack, unpack: row length, skip rows, skip pixels, alignment */
+static void store_set(const int *v) { typedef void (WINAPI *T)(GLenum, int); int i; for (i = 0; i < 8; i++) REAL(T, OGL_glPixelStorei)(PSTORE[i], v[i]); }
+static void store_off(int *o) { static const int Z[8] = { 0, 0, 0, 1, 0, 0, 0, 1 }; int i; for (i = 0; i < 8; i++) { o[i] = Z[i]; REAL(P_IV, OGL_glGetIntegerv)(PSTORE[i], &o[i]); } store_set(Z); }
+
 /* ---- the back buffer as a framebuffer ---- */
 static void copy_to(unsigned tex, int w, int h)
 {
     int old; REAL(P_IV, OGL_glGetIntegerv)(0x8069, &old);
     REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, tex);
     REAL(P_CTS, OGL_glCopyTexSubImage2D)(GLT_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+    if (tex < TX_MAX && g_tx[tex].w && w == g_tx[tex].w && h == g_tx[tex].h) {      /* its last column and row once more in the padding, for linear filtering */
+        int x = g_tx[tex].pw > w, y = g_tx[tex].ph > h;
+        if (x) REAL(P_CTS, OGL_glCopyTexSubImage2D)(GLT_TEXTURE_2D, 0, w, 0, w - 1, 0, 1, h);
+        if (y) REAL(P_CTS, OGL_glCopyTexSubImage2D)(GLT_TEXTURE_2D, 0, 0, h, 0, h - 1, w, 1);
+        if (x && y) REAL(P_CTS, OGL_glCopyTexSubImage2D)(GLT_TEXTURE_2D, 0, w, h, w - 1, h - 1, 1, 1);
+    }
     REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, old);
 }
 /* draw w x h of texture tex (pw x ph) into the lower left corner of the back buffer, every state put back */
@@ -168,6 +179,7 @@ static void WINAPI x_glBindFramebuffer(GLenum tgt, unsigned id)
     fb_store();
     g_cur_fb = id; if (id) g_fb[id].used = 1;
     g_restore = g_fb[id].valid && (id || g_win_keep);
+    if (!id && g_restore) fb_draws(0);                           /* the window's picture at once: SwapBuffers or a read may be next */
 }
 static void WINAPI x_glDeleteFramebuffers(int n, const unsigned *ids) { int i; for (i = 0; i < n; i++) if (ids[i] && ids[i] < FB_MAX) { if (ids[i] == g_cur_fb) { g_touched = 0; x_glBindFramebuffer(0, 0); } g_fb[ids[i]].used = 0; g_fb[ids[i]].valid = 0; } }
 static GLubyte WINAPI x_glIsFramebuffer(unsigned id) { return id && id < FB_MAX && g_fb[id].used; }
@@ -187,7 +199,8 @@ static void WINAPI x_glFramebufferTexture2D(GLenum tgt, GLenum att, GLenum tt, u
     if (!tex) return;
     if (tex < TX_MAX && g_tx[tex].w) { w = g_tx[tex].w; h = g_tx[tex].h; }
     else { REAL(P_IV, OGL_glGetIntegerv)(0x8069, &old); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, tex); REAL(T, OGL_glGetTexLevelParameteriv)(GLT_TEXTURE_2D, 0, 0x1000, &w); REAL(T, OGL_glGetTexLevelParameteriv)(GLT_TEXTURE_2D, 0, 0x1001, &h); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, old); }
-    g_fb[f].w = w; g_fb[f].h = h; lprintf("framebuffer %d: texture %u, %dx%d\r\n", f, tex, w, h);
+    g_fb[f].w = w; g_fb[f].h = h; g_fb[f].valid = g_restore = w > 0 && h > 0;      /* what the texture holds is the picture so far */
+    lprintf("framebuffer %d: texture %u, %dx%d\r\n", f, tex, w, h);
 }
 static void WINAPI x_glFramebufferTexture1D(GLenum a, GLenum b, GLenum c, unsigned d, int e) { (void)a; (void)b; (void)c; (void)d; (void)e; lputs("glFramebufferTexture1D: not supported\r\n"); }
 static void WINAPI x_glFramebufferTexture3D(GLenum a, GLenum b, GLenum c, unsigned d, int e, int f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; lputs("glFramebufferTexture3D: not supported\r\n"); }
@@ -209,9 +222,9 @@ static void WINAPI x_glGenerateMipmap(GLenum tgt)       /* SGIS_generate_mipmap 
     REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t);
     if (t > 0 && t < TX_MAX && g_tx[t].w) { REAL(P_TPI, OGL_glTexParameteri)(tgt, 0x2801, 0x2601); return; }          /* padded: no mipmaps, linear */
     REAL(P_TPI, OGL_glTexParameteri)(tgt, 0x8191, 1);
-    {   typedef void (WINAPI *TL)(GLenum, int, GLenum, int *); typedef void (WINAPI *TG)(GLenum, int, GLenum, GLenum, void *); int w = 0, h = 0; void *b;
+    {   typedef void (WINAPI *TL)(GLenum, int, GLenum, int *); typedef void (WINAPI *TG)(GLenum, int, GLenum, GLenum, void *); int w = 0, h = 0, ps[8]; void *b;
         REAL(TL, OGL_glGetTexLevelParameteriv)(tgt, 0, 0x1000, &w); REAL(TL, OGL_glGetTexLevelParameteriv)(tgt, 0, 0x1001, &h);
-        if (w > 0 && h > 0 && (b = HeapAlloc(GetProcessHeap(), 0, w * h * 4)) != NULL) { REAL(TG, OGL_glGetTexImage)(tgt, 0, 0x1908, 0x1401, b); REAL(P_TS2, OGL_glTexSubImage2D)(tgt, 0, 0, 0, w, h, 0x1908, 0x1401, b); HeapFree(GetProcessHeap(), 0, b); } }
+        if (w > 0 && h > 0 && (b = HeapAlloc(GetProcessHeap(), 0, w * h * 4)) != NULL) { store_off(ps); REAL(TG, OGL_glGetTexImage)(tgt, 0, 0x1908, 0x1401, b); REAL(P_TS2, OGL_glTexSubImage2D)(tgt, 0, 0, 0, w, h, 0x1908, 0x1401, b); store_set(ps); HeapFree(GetProcessHeap(), 0, b); } }
     REAL(P_TPI, OGL_glTexParameteri)(tgt, 0x8191, 0);
     if (InterlockedIncrement(&n) <= 4) lprintf("glGenerateMipmap: texture %d\r\n", t);
 }
@@ -219,6 +232,24 @@ static void WINAPI x_glActiveTexture(GLenum u) { g_unit = u - 0x84C0; if (real_a
 
 /* ---- wrapped OpenGL 1.1 calls ---- */
 void WINAPI glBindTexture(GLenum tgt, unsigned id) { if (tgt == GLT_TEXTURE_2D && g_unit < 8) g_bound[g_unit] = id; REAL(P_UU, OGL_glBindTexture)(tgt, id); }
+/* x, y, w, h of padded texture t were written from px: where that touches the right or upper edge, the edge once more in the padding,
+ * so that linear filtering does not mix in what is there */
+static void pad_edges(int t, int x, int y, int w, int h, GLenum fmt, GLenum type, const void *px)
+{
+    typedef void (WINAPI *T)(GLenum, int); T ps = REAL(T, OGL_glPixelStorei); int rl = 0, sr = 0, sp = 0, tw = g_tx[t].w, th = g_tx[t].h, r = x + w == tw && g_tx[t].pw > tw, u = y + h == th && g_tx[t].ph > th;
+    if ((!r && !u) || !px || w <= 0 || h <= 0) return;
+    REAL(P_IV, OGL_glGetIntegerv)(0x0CF2, &rl); REAL(P_IV, OGL_glGetIntegerv)(0x0CF3, &sr); REAL(P_IV, OGL_glGetIntegerv)(0x0CF4, &sp);
+    if (!rl) ps(0x0CF2, w);
+    if (r) { ps(0x0CF4, sp + w - 1); REAL(P_TS2, OGL_glTexSubImage2D)(GLT_TEXTURE_2D, 0, tw, y, 1, h, fmt, type, px); }
+    if (u) { ps(0x0CF3, sr + h - 1); if (r) REAL(P_TS2, OGL_glTexSubImage2D)(GLT_TEXTURE_2D, 0, tw, th, 1, 1, fmt, type, px); ps(0x0CF4, sp); REAL(P_TS2, OGL_glTexSubImage2D)(GLT_TEXTURE_2D, 0, x, th, w, 1, fmt, type, px); }
+    ps(0x0CF2, rl); ps(0x0CF3, sr); ps(0x0CF4, sp);
+}
+void WINAPI glTexSubImage2D(GLenum tgt, int lvl, int x, int y, int w, int h, GLenum fmt, GLenum type, const void *px)
+{
+    int t = 0; REAL(P_TS2, OGL_glTexSubImage2D)(tgt, lvl, x, y, w, h, fmt, type, px);
+    if (!g_npot_any || tgt != GLT_TEXTURE_2D || lvl) return;
+    REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t); if (t > 0 && t < TX_MAX && g_tx[t].w) pad_edges(t, x, y, w, h, fmt, type, px);
+}
 void WINAPI glTexImage2D(GLenum tgt, int lvl, int ifmt, int w, int h, int border, GLenum fmt, GLenum type, const void *px)
 {
     if (fbo_mode() && g_npot && tgt == GLT_TEXTURE_2D && w > 0 && h > 0) {
@@ -231,7 +262,7 @@ void WINAPI glTexImage2D(GLenum tgt, int lvl, int ifmt, int w, int h, int border
                     static LONG n; GLenum f = fmt;
                     REAL(P_TI2, OGL_glTexImage2D)(tgt, 0, ifmt, pw, ph, 0, f, type, NULL);
                     if (px) REAL(P_TS2, OGL_glTexSubImage2D)(tgt, 0, 0, 0, w, h, fmt, type, px);
-                    g_tx[t].w = w; g_tx[t].h = h; g_tx[t].pw = pw; g_tx[t].ph = ph; g_npot_any = 1;
+                    g_tx[t].w = w; g_tx[t].h = h; g_tx[t].pw = pw; g_tx[t].ph = ph; g_npot_any = 1; pad_edges(t, 0, 0, w, h, fmt, type, px);
                     if (InterlockedIncrement(&n) <= 40) lprintf("texture %d: %dx%d made as %dx%d\r\n", t, w, h, pw, ph);
                     return;
                 }
@@ -242,8 +273,8 @@ void WINAPI glTexImage2D(GLenum tgt, int lvl, int ifmt, int w, int h, int border
 }
 #include "ogl_glsl.c"
 #define BEFORE_DRAW() do { if (g_fbo > 0) fb_draws(0); if (g_glsl > 0 && g_prog) glsl_apply(); else if (g_fbo > 0) coords_push(); } while (0)
-void WINAPI glDrawArrays(GLenum m, int first, int n) { BEFORE_DRAW(); REAL(P_DA, OGL_glDrawArrays)(m, first, n); if (g_scaled) coords_pop(); }
-void WINAPI glDrawElements(GLenum m, int n, GLenum t, const void *i) { BEFORE_DRAW(); REAL(P_DE, OGL_glDrawElements)(m, n, t, i); if (g_scaled) coords_pop(); }
+void WINAPI glDrawArrays(GLenum m, int first, int n) { g_first = first; BEFORE_DRAW(); REAL(P_DA, OGL_glDrawArrays)(m, first, n); glsl_after(); if (g_scaled) coords_pop(); }
+void WINAPI glDrawElements(GLenum m, int n, GLenum t, const void *i) { g_first = 0; BEFORE_DRAW(); REAL(P_DE, OGL_glDrawElements)(m, n, t, i); glsl_after(); if (g_scaled) coords_pop(); }
 void WINAPI glCallList(unsigned l) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glCallList, l); if (g_scaled) coords_pop(); }
 void WINAPI glCallLists(int n, GLenum t, const void *l) { typedef void (WINAPI *T)(int, GLenum, const void *); if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(T, OGL_glCallLists)(n, t, l); if (g_scaled) coords_pop(); }
 void WINAPI glBegin(GLenum m) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glBegin, m); }
@@ -258,15 +289,14 @@ static int pixel_bytes(GLenum f, GLenum t)
 }
 void WINAPI glGetTexImage(GLenum tgt, int lvl, GLenum fmt, GLenum type, void *px)
 {
-    typedef void (WINAPI *TG)(GLenum, int, GLenum, GLenum, void *); typedef void (WINAPI *TS)(GLenum, int); int t = 0, bpp;
+    typedef void (WINAPI *TG)(GLenum, int, GLenum, GLenum, void *); int t = 0, bpp;
     if (g_npot_any && tgt == GLT_TEXTURE_2D) REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t);
     if (t > 0 && t < TX_MAX && g_tx[t].w) {
-        int w = g_tx[t].w, h = g_tx[t].h, pw = g_tx[t].pw, ph = g_tx[t].ph, al = 4, rl = 0, y; DWORD s, d; BYTE *b;
+        int w = g_tx[t].w, h = g_tx[t].h, pw = g_tx[t].pw, ph = g_tx[t].ph, al, rl, y, ps[8]; DWORD s, d; BYTE *b;
         if (lvl || !px || !(bpp = pixel_bytes(fmt, type))) { lprintf("glGetTexImage of padded texture %d: level %d format %04x type %04x not done\r\n", t, lvl, fmt, type); return; }
-        REAL(P_IV, OGL_glGetIntegerv)(0x0D05, &al); REAL(P_IV, OGL_glGetIntegerv)(0x0D02, &rl); if (al < 1) al = 1;
-        s = pw * bpp; d = ((rl > 0 ? rl : w) * bpp + al - 1) / al * al;
-        if (!(b = (BYTE *)HeapAlloc(GetProcessHeap(), 0, s * ph))) return;
-        REAL(TS, OGL_glPixelStorei)(0x0D05, 1); REAL(TS, OGL_glPixelStorei)(0x0D02, 0); REAL(TG, OGL_glGetTexImage)(tgt, 0, fmt, type, b); REAL(TS, OGL_glPixelStorei)(0x0D05, al); REAL(TS, OGL_glPixelStorei)(0x0D02, rl);
+        s = pw * bpp; if (!(b = (BYTE *)HeapAlloc(GetProcessHeap(), 0, s * ph))) return;
+        store_off(ps); al = ps[3] < 1 ? 1 : ps[3]; rl = ps[0]; d = ((rl > 0 ? rl : w) * bpp + al - 1) / al * al; px = (BYTE *)px + ps[1] * d + ps[2] * bpp;
+        REAL(TG, OGL_glGetTexImage)(tgt, 0, fmt, type, b); store_set(ps);
         for (y = 0; y < h; y++) CopyMemory((BYTE *)px + y * d, b + y * s, w * bpp);
         HeapFree(GetProcessHeap(), 0, b); return;
     }
@@ -287,6 +317,22 @@ static void fbo_clear(GLenum mask)
     if (g_restore && (mask & 0x4000) && !REAL(P_ISE, OGL_glIsEnabled)(0x0C11)) { REAL(P_BV, OGL_glGetBooleanv)(0x0C23, cm); full = cm[0] && cm[1] && cm[2] && cm[3]; }
     fb_draws(full);
 }
+/* reading the framebuffer just bound: its picture must be in the back buffer first */
+void WINAPI glReadPixels(int x, int y, int w, int h, GLenum f, GLenum t, void *px)
+{
+    typedef void (WINAPI *T)(int, int, int, int, GLenum, GLenum, void *);
+    if (g_fbo > 0 && g_restore) { int ps[8]; BYTE b[4]; fb_draws(0); store_off(ps); REAL(T, OGL_glReadPixels)(0, 0, 1, 1, 0x1908, 0x1401, b); store_set(ps); }      /* ATI's Windows 98 driver: the first read after drawing can give the picture before */
+    REAL(T, OGL_glReadPixels)(x, y, w, h, f, t, px);
+}
+void WINAPI glCopyTexSubImage2D(GLenum g, int l, int x, int y, int sx, int sy, int w, int h) { if (g_fbo > 0 && g_restore) fb_draws(0); REAL(P_CTS, OGL_glCopyTexSubImage2D)(g, l, x, y, sx, sy, w, h); }
+void WINAPI glCopyTexImage2D(GLenum g, int l, GLenum f, int x, int y, int w, int h, int b) { typedef void (WINAPI *T)(GLenum, int, GLenum, int, int, int, int, int); if (g_fbo > 0 && g_restore) fb_draws(0); REAL(T, OGL_glCopyTexImage2D)(g, l, f, x, y, w, h, b); }
+/* the context all of this belongs to is gone: names and states start again (a game that changes to full screen makes a new one) */
+static void emu_reset(void)
+{
+    int i; for (i = 0; i < SH_MAX; i++) if (g_sh[i].src) HeapFree(GetProcessHeap(), 0, g_sh[i].src);
+    ZeroMemory(g_sh, sizeof g_sh); ZeroMemory(g_pr, sizeof g_pr); ZeroMemory(g_at, sizeof g_at); ZeroMemory(&g_ap, sizeof g_ap); g_prog = g_abuf = g_disc = 0;
+    ZeroMemory(g_tx, sizeof g_tx); ZeroMemory(g_fb, sizeof g_fb); ZeroMemory(g_bound, sizeof g_bound); g_cur_fb = g_unit = g_aux = g_rb_bound = 0; g_aux_w = g_aux_h = 0; g_touched = g_restore = g_npot_any = g_scaled = 0;
+}
 /* names wglGetProcAddress answers from here */
 static const struct { const char *n; void *f; } FBO_FN[] = {
 #define X(n) { #n, (void *)x_##n }, { #n "EXT", (void *)x_##n }
@@ -296,6 +342,6 @@ static const struct { const char *n; void *f; } FBO_FN[] = {
 #undef X
     { "glActiveTexture", (void *)x_glActiveTexture }, { "glActiveTextureARB", (void *)x_glActiveTexture },
     { "glBindTexture", (void *)glBindTexture }, { "glTexImage2D", (void *)glTexImage2D }, { "glDrawArrays", (void *)glDrawArrays }, { "glDrawElements", (void *)glDrawElements },
-    { "glCallList", (void *)glCallList }, { "glCallLists", (void *)glCallLists }, { "glBegin", (void *)glBegin }, { "glEnd", (void *)glEnd }, { "glGetTexImage", (void *)glGetTexImage }, { "glGetTexLevelParameteriv", (void *)glGetTexLevelParameteriv }, { "glGetTexLevelParameterfv", (void *)glGetTexLevelParameterfv },
+    { "glCallList", (void *)glCallList }, { "glCallLists", (void *)glCallLists }, { "glBegin", (void *)glBegin }, { "glEnd", (void *)glEnd }, { "glTexSubImage2D", (void *)glTexSubImage2D }, { "glReadPixels", (void *)glReadPixels }, { "glCopyTexSubImage2D", (void *)glCopyTexSubImage2D }, { "glCopyTexImage2D", (void *)glCopyTexImage2D }, { "glGetTexImage", (void *)glGetTexImage }, { "glGetTexLevelParameteriv", (void *)glGetTexLevelParameteriv }, { "glGetTexLevelParameterfv", (void *)glGetTexLevelParameterfv },
 };
 static void *fbo_proc(const char *name) { int i; if ((ULONG_PTR)name <= 0xFFFF || !fbo_mode()) return NULL; for (i = 0; i < (int)(sizeof FBO_FN / sizeof FBO_FN[0]); i++) if (!lstrcmpA(FBO_FN[i].n, name)) return FBO_FN[i].f; return NULL; }

@@ -678,18 +678,6 @@ _glCopyTexImage1D:
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
-    .globl _glCopyTexImage2D
-    .def _glCopyTexImage2D; .scl 2; .type 32; .endef
-    .align 4
-_glCopyTexImage2D:
-    movl _ogl_slot+244, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $61
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
     .globl _glCopyTexSubImage1D
     .def _glCopyTexSubImage1D; .scl 2; .type 32; .endef
     .align 4
@@ -699,18 +687,6 @@ _glCopyTexSubImage1D:
     jz 1f
     jmp *%eax
 1:  pushl $62
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glCopyTexSubImage2D
-    .def _glCopyTexSubImage2D; .scl 2; .type 32; .endef
-    .align 4
-_glCopyTexSubImage2D:
-    movl _ogl_slot+252, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $63
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
@@ -2778,18 +2754,6 @@ _glReadBuffer:
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
-    .globl _glReadPixels
-    .def _glReadPixels; .scl 2; .type 32; .endef
-    .align 4
-_glReadPixels:
-    movl _ogl_slot+980, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $245
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
     .globl _glRectd
     .def _glRectd; .scl 2; .type 32; .endef
     .align 4
@@ -3555,18 +3519,6 @@ _glTexSubImage1D:
     jz 1f
     jmp *%eax
 1:  pushl $314
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glTexSubImage2D
-    .def _glTexSubImage2D; .scl 2; .type 32; .endef
-    .align 4
-_glTexSubImage2D:
-    movl _ogl_slot+1260, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $315
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax

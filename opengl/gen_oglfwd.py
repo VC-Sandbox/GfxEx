@@ -19,7 +19,7 @@ WRAPPED = {
     "wglDeleteContext", "wglChoosePixelFormat", "wglSetPixelFormat", "wglDescribePixelFormat", "wglShareLists",
     "glClear", "glTexParameteri", "glTexParameterf", "glTexParameteriv", "glTexParameterfv", "glDeleteTextures",
     "glBindTexture", "glTexImage2D", "glDrawArrays", "glDrawElements", "glCallList", "glCallLists", "glBegin", "glEnd", "glGetIntegerv",
-    "glGetTexImage", "glGetTexLevelParameteriv", "glGetTexLevelParameterfv",
+    "glGetTexImage", "glTexSubImage2D", "glReadPixels", "glCopyTexSubImage2D", "glCopyTexImage2D", "glGetTexLevelParameteriv", "glGetTexLevelParameterfv",
 }
 
 

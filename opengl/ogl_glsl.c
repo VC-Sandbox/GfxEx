@@ -93,9 +93,9 @@ static void uni_collect(int p, const char *s)               /* "uniform [precisi
 }
 static int attr_loc(int p, const char *n)
 {
-    int i; static const char *const D[3] = { "a_position", "a_color", "a_texCoord" };
+    int i; static const char *const D[4] = { "a_position", "a_color", "a_texCoord", "a_texcoord" };      /* the last: the engine binds a_texCoord, but one of its shaders declares it like this; drivers give it the free 2 */
     for (i = 0; i < g_pr[p].nbind; i++) if (!lstrcmpA(g_pr[p].bind[i].n, n)) return g_pr[p].bind[i].loc;
-    for (i = 0; i < 3; i++) if (!lstrcmpA(D[i], n)) return i;
+    for (i = 0; i < 4; i++) if (!lstrcmpA(D[i], n)) return i < 3 ? i : 2;
     if (g_pr[p].nbind < AT_MAX) { lstrcpynA(g_pr[p].bind[g_pr[p].nbind].n, n, 40); g_pr[p].bind[g_pr[p].nbind].loc = 3 + g_pr[p].nbind; return 3 + g_pr[p].nbind++; }
     return -1;
 }
@@ -168,6 +168,23 @@ static void pointer(int which, int loc)                       /* 0 position, 1 c
     else if (which == 1) REAL(P_PTR, OGL_glColorPointer)(g_at[loc].size, g_at[loc].type, g_at[loc].stride, g_at[loc].p);
     else REAL(P_PTR, OGL_glTexCoordPointer)(g_at[loc].size, g_at[loc].type, g_at[loc].stride, g_at[loc].p);
 }
+static int g_first;
+/* the first vertex's alpha: the shader tests the texture's alpha, the fixed test sees texture x vertex, so the limit is scaled by it */
+static float first_alpha(int p)
+{
+    int l = g_pr[p].a_col; BYTE c[4]; const BYTE *q;
+    if (l < 0) return g_pr[p].u_col >= 0 ? g_pr[p].u[g_pr[p].u_col].v[3] : 1;
+    if (!g_at[l].en) return g_at[l].cur[3];
+    if (g_at[l].type != 0x1401 || g_at[l].size != 4) return 1;
+    q = (const BYTE *)g_at[l].p + g_first * (g_at[l].stride ? g_at[l].stride : 4);
+    if (g_at[l].buf) {
+        typedef void (WINAPI *T)(GLenum, INT_PTR, INT_PTR, void *); typedef PROC (WINAPI *TP)(LPCSTR); static T f; if (!f) f = (T)REAL(TP, OGL_wglGetProcAddress)("glGetBufferSubDataARB");
+        if (!f || !real_bindbuf()) return 1;
+        if (g_at[l].buf != g_ap.buf) { real_bindbuf()(0x8892, g_at[l].buf); g_ap.buf = g_at[l].buf; }
+        c[3] = 255; f(0x8892, (INT_PTR)q, 4, c); return c[3] / 255.0f;
+    }
+    return q[3] / 255.0f;
+}
 static void glsl_apply(void)
 {
     static const float WHITE[4] = { 1, 1, 1, 1 }; int p = g_prog, kind = g_pr[p].kind, texon = kind != K_COLOR, disc = kind == K_DISC, at = kind == K_COLTEX_ATEST; unsigned unit = g_unit;
@@ -187,7 +204,7 @@ static void glsl_apply(void)
         if (s != g_ap.ts || r != g_ap.tt || o != g_ap.tx) { m[0] = s; m[5] = r; m[12] = m[13] = o; GLU(glMatrixMode, 0x1702); REAL(P_LM, OGL_glLoadMatrixf)(m); GLU(glMatrixMode, 0x1700); g_ap.ts = s; g_ap.tt = r; g_ap.tx = o; }
     }
     if (at != g_ap.atest) { if (at) GLU(glEnable, 0x0BC0); else GLU(glDisable, 0x0BC0); g_ap.atest = at; g_ap.aref = -1; }
-    if (at) { float a = g_pr[p].u_alpha >= 0 ? g_pr[p].u[g_pr[p].u_alpha].v[0] : 0; if (a != g_ap.aref) { typedef void (WINAPI *T)(GLenum, float); REAL(T, OGL_glAlphaFunc)(0x0204, a); g_ap.aref = a; } }
+    if (at) { float a = g_pr[p].u_alpha >= 0 ? g_pr[p].u[g_pr[p].u_alpha].v[0] : 0; if (a > 0) a *= first_alpha(p); if (a != g_ap.aref) { typedef void (WINAPI *T)(GLenum, float); REAL(T, OGL_glAlphaFunc)(0x0204, a); g_ap.aref = a; } }
     if (g_ap.prog != g_prog || g_ap.serial != g_pr[p].serial) {
         const float *a = NULL; float x[16];
         if (g_pr[p].u_mvp >= 0) a = g_pr[p].u[g_pr[p].u_mvp].v;
@@ -202,6 +219,15 @@ static void glsl_apply(void)
     if (unit && real_active()) real_active()(0x84C0 + unit);
 }
 
+/* after a draw: the round dots' texture leaves the units, the program's own is bound again (it may change or fill it next) */
+static void glsl_after(void)
+{
+    if (!g_ap.disc) return;
+    if (g_unit && real_active()) real_active()(0x84C0);
+    disc_unit1(0); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, g_bound[0]); g_ap.disc = 0;
+    if (g_unit && real_active()) real_active()(0x84C0 + g_unit);
+}
+
 /* ---- entry points ---- */
 static unsigned WINAPI g_glCreateShader(GLenum t) { int i; for (i = 1; i < SH_MAX; i++) if (!g_sh[i].used) { ZeroMemory(&g_sh[i], sizeof g_sh[i]); g_sh[i].used = 1; g_sh[i].frag = t == 0x8B30; return i; } return 0; }
 static void WINAPI g_glShaderSource(unsigned s, int n, const char *const *t, const int *len)
@@ -214,17 +240,23 @@ static void WINAPI g_glShaderSource(unsigned s, int n, const char *const *t, con
     g_sh[s].src = plain(a); HeapFree(GetProcessHeap(), 0, a);
 }
 static void WINAPI g_glCompileShader(unsigned s) { if (s < SH_MAX && g_sh[s].src) g_sh[s].ok = body(g_sh[s].src) != NULL; }
-static void WINAPI g_glDeleteShader(unsigned s) { if (s && s < SH_MAX && g_sh[s].used) g_sh[s].used = 2; }      /* freed with its program */
+static void sh_free(unsigned s) { int i; if (g_sh[s].src) HeapFree(GetProcessHeap(), 0, g_sh[s].src); ZeroMemory(&g_sh[s], sizeof g_sh[s]); for (i = 1; i < PR_MAX; i++) { if (g_pr[i].vs == s) g_pr[i].vs = 0; if (g_pr[i].fs == s) g_pr[i].fs = 0; } }
+static void WINAPI g_glDeleteShader(unsigned s)             /* now, or with the program that still has to be linked with it */
+{
+    int i; if (!s || s >= SH_MAX || !g_sh[s].used) return;
+    for (i = 1; i < PR_MAX; i++) if (g_pr[i].used && !g_pr[i].linked && (g_pr[i].vs == s || g_pr[i].fs == s)) { g_sh[s].used = 2; return; }
+    sh_free(s);
+}
 static void WINAPI g_glGetShaderiv(unsigned s, GLenum p, int *v) { *v = 0; if (s >= SH_MAX) return; if (p == 0x8B81) *v = g_sh[s].ok; else if (p == 0x8B4F) *v = g_sh[s].frag ? 0x8B30 : 0x8B31; else if (p == 0x8B88) *v = g_sh[s].src ? lstrlenA(g_sh[s].src) + 1 : 0; }
 static void WINAPI g_info(unsigned s, int m, int *l, char *t) { (void)s; if (l) *l = 0; if (t && m > 0) *t = 0; }
 static void WINAPI g_glGetShaderSource(unsigned s, int m, int *l, char *t) { if (t && m > 0) { *t = 0; if (s < SH_MAX && g_sh[s].src) lstrcpynA(t, g_sh[s].src, m); if (l) *l = lstrlenA(t); } }
 static unsigned WINAPI g_glCreateProgram(void) { int i; for (i = 1; i < PR_MAX; i++) if (!g_pr[i].used) { ZeroMemory(&g_pr[i], sizeof g_pr[i]); g_pr[i].used = 1; return i; } return 0; }
-static void WINAPI g_glDeleteProgram(unsigned p) { if (!p || p >= PR_MAX) return; if (p == g_ap.prog) g_ap.prog = 0; g_pr[p].used = 0; }
+static void WINAPI g_glDeleteProgram(unsigned p) { if (!p || p >= PR_MAX) return; if (p == g_ap.prog) g_ap.prog = 0; g_pr[p].used = 0; if (g_pr[p].vs && g_sh[g_pr[p].vs].used == 2) sh_free(g_pr[p].vs); if (g_pr[p].fs && g_sh[g_pr[p].fs].used == 2) sh_free(g_pr[p].fs); }
 static void WINAPI g_glAttachShader(unsigned p, unsigned s) { if (p < PR_MAX && s < SH_MAX) { if (g_sh[s].frag) g_pr[p].fs = s; else g_pr[p].vs = s; } }
 static void WINAPI g_glDetachShader(unsigned p, unsigned s) { (void)p; (void)s; }
 static void WINAPI g_glBindAttribLocation(unsigned p, unsigned loc, const char *n) { int i; if (p >= PR_MAX || loc >= AT_MAX) return; for (i = 0; i < g_pr[p].nbind; i++) if (!lstrcmpA(g_pr[p].bind[i].n, n)) { g_pr[p].bind[i].loc = loc; return; } if (g_pr[p].nbind < AT_MAX) { lstrcpynA(g_pr[p].bind[g_pr[p].nbind].n, n, 40); g_pr[p].bind[g_pr[p].nbind++].loc = loc; } }
 static int WINAPI g_glGetAttribLocation(unsigned p, const char *n) { return p < PR_MAX ? attr_loc(p, n) : -1; }
-static void WINAPI g_glLinkProgram(unsigned p) { if (p && p < PR_MAX) { unsigned k; g_pr[p].linked = link_program(p); g_pr[p].serial++; for (k = 0; k < 2; k++) { unsigned s = k ? g_pr[p].fs : g_pr[p].vs; if (g_sh[s].used == 2) { if (g_sh[s].src) HeapFree(GetProcessHeap(), 0, g_sh[s].src); g_sh[s].src = NULL; g_sh[s].used = 0; } } } }
+static void WINAPI g_glLinkProgram(unsigned p) { if (p && p < PR_MAX) { unsigned k; g_pr[p].linked = link_program(p); g_pr[p].serial++; for (k = 0; k < 2; k++) { unsigned s = k ? g_pr[p].fs : g_pr[p].vs; if (s && g_sh[s].used == 2 && g_pr[p].linked) sh_free(s); } } }
 static void WINAPI g_glGetProgramiv(unsigned p, GLenum n, int *v) { *v = 0; if (p >= PR_MAX) return; if (n == 0x8B82 || n == 0x8B83) *v = g_pr[p].linked; else if (n == 0x8B85) *v = 2; else if (n == 0x8B86) *v = g_pr[p].nu; }
 static void WINAPI g_glUseProgram(unsigned p) { if (p >= PR_MAX) return; if (!p && g_prog && g_ap.set) { int i; GLU(glDisable, GLT_TEXTURE_2D); GLU(glDisable, 0x0BC0); if (g_ap.disc) disc_unit1(0); for (i = 0; i < 3; i++) if (g_ap.cs[i]) GLU(glDisableClientState, i == 0 ? 0x8074 : i == 1 ? 0x8076 : 0x8078); GLU(glMatrixMode, 0x1702); GL0(glLoadIdentity); GLU(glMatrixMode, 0x1700); g_ap.set = 0; } g_prog = p; }
 static int WINAPI g_glGetUniformLocation(unsigned p, const char *n) { return p < PR_MAX ? uni_find(p, n) : -1; }

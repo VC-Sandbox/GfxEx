@@ -82,6 +82,25 @@ int main(int c, char **v)
     /* 5. mipmaps: black and white columns become grey when small */
     for (i = 0; i < 64 * 64; i++) { mip[4 * i] = mip[4 * i + 1] = mip[4 * i + 2] = (i & 1) ? 255 : 0; mip[4 * i + 3] = 255; }
     glGenTextures(1, &t4); glBindTexture(0x0DE1, t4); glTexParameteri(0x0DE1, 0x2801, 0x2700); glTexParameteri(0x0DE1, 0x2800, 0x2600); glTexImage2D(0x0DE1, 0, 0x8058, 64, 64, 0, 0x1908, 0x1401, mip); glGenerateMipmapEXT(0x0DE1); glClear(0x4000); show(t4, -1, -1, -0.9f, -0.85f); want("mipmap made: grey", 6, 6, 0x808080);
+    /* 6. reading a framebuffer just bound, without drawing; the window's picture is back at once */
+    glBindFramebufferEXT(0x8D40, f1); glClearColor(1, 0, 0, 1); glClear(0x4100); glBindFramebufferEXT(0x8D40, 0); glClearColor(0, 1, 0, 1); glClear(0x4100);
+    glBindFramebufferEXT(0x8D40, f1); { BYTE q[4] = { 0 }; glReadPixels(20, 20, 1, 1, 0x1908, 0x1401, q); checks++; if (q[0] < 243 || q[1] > 12) { fails++; fprintf(o, "FAIL framebuffer read right after binding: %02x%02x%02x want ff0000\n", q[0], q[1], q[2]); } }
+    glBindFramebufferEXT(0x8D40, 0); want("window back without drawing", 20, 20, 0x00FF00);
+    /* 7. a texture that already has a picture becomes the framebuffer's: drawn on, not lost */
+    glBindTexture(0x0DE1, t3); glBindFramebufferEXT(0x8D40, f2); glFramebufferTexture2DEXT(0x8D40, 0x8CE0, 0x0DE1, t3, 0); glViewport(0, 0, 101, 67); rect(-1, -1, 0, 0, 0, 0, 0); glBindFramebufferEXT(0x8D40, 0); glViewport(0, 0, W, H);
+    glClearColor(0, 0, 0, 0); glClear(0x4000); show(t3, -1, -1, 1, 1); want("texture's own picture kept", W - 5, H - 5, 0x000080); want("texture's own picture, drawn on", 10, 10, 0x000000);
+    /* 8. linear filtering at the padded edges: nothing dark mixed in, also after a partial update and after drawing into it */
+    {   static BYTE wh[104 * 70 * 4]; U t5; int n = 104 * 70 * 4; memset(wh, 255, n); glGenTextures(1, &t5); glBindTexture(0x0DE1, t5); glTexParameteri(0x0DE1, 0x2801, 0x2601); glTexParameteri(0x0DE1, 0x2800, 0x2601); glTexParameteri(0x0DE1, 0x2802, 0x812F); glTexParameteri(0x0DE1, 0x2803, 0x812F);
+        glTexImage2D(0x0DE1, 0, 0x8058, 101, 67, 0, 0x1908, 0x1401, wh); glClear(0x4000); show(t5, -1, -1, 1, 1); want("linear: right edge", W - 1, 100, 0xFFFFFF); want("linear: upper edge", 100, H - 1, 0xFFFFFF); want("linear: corner", W - 1, H - 1, 0xFFFFFF);
+        for (i = 0; i < n; i += 4) wh[i] = 0; glBindTexture(0x0DE1, t5); glPixelStorei(0x0CF2, 104); glPixelStorei(0x0CF3, 2); glPixelStorei(0x0CF4, 3); glTexSubImage2D(0x0DE1, 0, 0, 0, 101, 67, 0x1908, 0x1401, wh); glPixelStorei(0x0CF2, 0); glPixelStorei(0x0CF3, 0); glPixelStorei(0x0CF4, 0);
+        glClear(0x4000); show(t5, -1, -1, 1, 1); want("linear, updated: right edge", W - 1, 100, 0x00FFFF); want("linear, updated: upper edge", 100, H - 1, 0x00FFFF); want("linear, updated: corner", W - 1, H - 1, 0x00FFFF);
+        glGenFramebuffersEXT(1, &f2); glBindFramebufferEXT(0x8D40, f2); glFramebufferTexture2DEXT(0x8D40, 0x8CE0, 0x0DE1, t5, 0); glClearColor(1, 1, 0, 1); glClear(0x4000); glBindFramebufferEXT(0x8D40, 0); glClearColor(0, 0, 0, 0); glClear(0x4000); show(t5, -1, -1, 1, 1); want("linear, drawn into: corner", W - 1, H - 1, 0xFFFF00); want("linear, drawn into: right edge", W - 1, 100, 0xFFFF00); }
+    /* 9. the program's pixel store settings: skipped rows on reading, a row length while mipmaps are made */
+    {   int n = 101 * 67 * 4, k, bad = 0; BYTE *b = malloc(n + 4096); memset(b, 0xA5, n + 4096); glGenTextures(1, &t3); glBindTexture(0x0DE1, t3); glTexParameteri(0x0DE1, 0x2801, 0x2600); glTexParameteri(0x0DE1, 0x2800, 0x2600); glTexImage2D(0x0DE1, 0, 0x8058, 101, 67, 0, 0x1908, 0x1401, px);
+        glPixelStorei(0x0D03, 1); glPixelStorei(0x0D04, 1); glGetTexImage(0x0DE1, 0, 0x1908, 0x1401, b); glPixelStorei(0x0D03, 0); glPixelStorei(0x0D04, 0); checks++; for (k = 0; k < 408; k++) if (b[k] != 0xA5) bad = 1; for (k = 408 + n; k < n + 4096; k++) if (b[k] != 0xA5) bad = 1;
+        if (bad || memcmp(b + 408, px, n)) { fails++; fprintf(o, "FAIL read back with one row and one pixel skipped\n"); } free(b);
+        glBindTexture(0x0DE1, t4); glTexImage2D(0x0DE1, 0, 0x8058, 64, 64, 0, 0x1908, 0x1401, mip); glPixelStorei(0x0CF2, 100); glPixelStorei(0x0CF3, 5); glPixelStorei(0x0D02, 100); glPixelStorei(0x0D03, 5); glGenerateMipmapEXT(0x0DE1); glPixelStorei(0x0CF2, 0); glPixelStorei(0x0CF3, 0); glPixelStorei(0x0D02, 0); glPixelStorei(0x0D03, 0);
+        glClear(0x4000); show(t4, -1, -1, -0.9f, -0.85f); want("mipmaps with a row length set", 7, 7, 0x808080); }
     i = glGetError(); checks++; if (i) { fails++; fprintf(o, "FAIL glGetError %04x\n", i); }
     fprintf(o, "done, %d of %d failed\n", fails, checks); fclose(o); return fails;
 }

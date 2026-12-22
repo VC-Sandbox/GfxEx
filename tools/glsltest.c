@@ -13,7 +13,7 @@
 #define H 240
 typedef unsigned int U; static HMODULE m; static FILE *o; static int fails, checks; static PROC(WINAPI *gpa)(LPCSTR);
 static void *G(const char *n) { void *p = (void *)GetProcAddress(m, n); if (!p) p = (void *)gpa(n); if (!p) { fprintf(o, "missing %s\n", n); fails++; } return p; }
-#define LIST F(void, glClear, (U)) F(void, glClearColor, (float, float, float, float)) F(void, glEnable, (U)) F(void, glDisable, (U)) F(void, glBlendFunc, (U, U)) F(void, glBindTexture, (U, U)) F(void, glGenTextures, (int, U *)) F(void, glTexImage2D, (U, int, int, int, int, int, U, U, const void *)) \
+#define LIST F(void, glGetIntegerv, (U, int *)) F(void, glDeleteProgram, (U)) F(void, glTexSubImage2D, (U, int, int, int, int, int, U, U, const void *)) F(void, glClear, (U)) F(void, glClearColor, (float, float, float, float)) F(void, glEnable, (U)) F(void, glDisable, (U)) F(void, glBlendFunc, (U, U)) F(void, glBindTexture, (U, U)) F(void, glGenTextures, (int, U *)) F(void, glTexImage2D, (U, int, int, int, int, int, U, U, const void *)) \
  F(void, glTexParameteri, (U, U, int)) F(void, glViewport, (int, int, int, int)) F(void, glReadPixels, (int, int, int, int, U, U, void *)) F(U, glGetError, (void)) F(void, glDrawArrays, (U, int, int)) F(void, glDrawElements, (U, int, U, const void *)) F(const char *, glGetString, (U)) F(void, glFinish, (void)) F(void, glPixelStorei, (U, int)) \
  F(U, glCreateShader, (U)) F(void, glShaderSource, (U, int, const char *const *, const int *)) F(void, glCompileShader, (U)) F(void, glGetShaderiv, (U, U, int *)) F(U, glCreateProgram, (void)) F(void, glAttachShader, (U, U)) F(void, glBindAttribLocation, (U, U, const char *)) F(void, glLinkProgram, (U)) F(void, glGetProgramiv, (U, U, int *)) F(void, glUseProgram, (U)) \
  F(int, glGetUniformLocation, (U, const char *)) F(void, glUniformMatrix4fv, (int, int, BYTE, const float *)) F(void, glUniform4f, (int, float, float, float, float)) F(void, glUniform1f, (int, float)) F(void, glUniform1i, (int, int)) F(void, glEnableVertexAttribArray, (U)) F(void, glDisableVertexAttribArray, (U)) F(void, glVertexAttribPointer, (U, int, U, BYTE, int, const void *)) \
@@ -61,7 +61,7 @@ static U tex(int w, int h, int alpha)
 }
 int main(int c, char **v)
 {
-    PIXELFORMATDESCRIPTOR d; HWND w; HDC dc; HGLRC rc; int k, i, sec = c > 3 ? atoi(v[3]) : 0, sw = sec ? GetSystemMetrics(0) : W, sh = sec ? GetSystemMetrics(1) : H, sz = 60; U t1, t2, tn, vb[2]; const char *vs;
+    PIXELFORMATDESCRIPTOR d; HWND w; HDC dc; HGLRC rc; int k, i, round = 0, sec = c > 3 ? atoi(v[3]) : 0, sw = sec ? GetSystemMetrics(0) : W, sh = sec ? GetSystemMetrics(1) : H, sz = 60; U t1, t2, tn, vb[2]; const char *vs;
     HGLRC(WINAPI *cc)(HDC); BOOL(WINAPI *mc)(HDC, HGLRC); int(WINAPI *cp)(HDC, const PIXELFORMATDESCRIPTOR *); BOOL(WINAPI *sp)(HDC, int, const PIXELFORMATDESCRIPTOR *);
     if (sec && c > 5) { sw = atoi(v[4]); sh = atoi(v[5]); } if (sec && c > 6) sz = atoi(v[6]);
     if (sec && c > 7) { DEVMODEA dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm; dm.dmPelsWidth = sw; dm.dmPelsHeight = sh; dm.dmBitsPerPel = atoi(v[7]); dm.dmFields = 0x40000 | 0x80000 | 0x100000; if (ChangeDisplaySettingsA(&dm, 4)) sz = 1; }      /* a real full-screen mode; Windows restores the desktop's at the end */
@@ -73,6 +73,12 @@ int main(int c, char **v)
     LIST
 #undef F
     vs = glGetString ? glGetString(0x1F02) : NULL; fprintf(o, "%s, version %s\n", glGetString(0x1F01), vs); if (fails || atof(vs) < 2) { fprintf(o, "done, no OpenGL 2.0 (%d missing)\n", fails); return 1; }
+    if (!sec) for (k = 0; k < 300; k++) {      /* deleted after the link, as the engine does: the names must come free */
+        U s[2], p; int j, ok = 0; const char *t; p = glCreateProgram(); for (j = 0; j < 2; j++) { t = SRC[0][j]; s[j] = glCreateShader(j ? 0x8B30 : 0x8B31); { const char *q[2] = { PRE, t }; if (s[j]) glShaderSource(s[j], 2, q, NULL); } if (s[j]) { glCompileShader(s[j]); glAttachShader(p, s[j]); } }
+        if (s[0] && s[1]) { glLinkProgram(p); glGetProgramiv(p, 0x8B82, &ok); } glDeleteShader(s[0]); glDeleteShader(s[1]); glDeleteProgram(p); if (!p || !ok) { fails++; fprintf(o, "FAIL program made and deleted, number %d\n", k); break; }
+    }
+    checks++;
+again:
     for (k = 0; k < 8; k++) {
         U s[2]; int ok, j; prog[k] = glCreateProgram();
         for (j = 0; j < 2; j++) { const char *p[3] = { "", PRE, SRC[k][j] }; s[j] = glCreateShader(j ? 0x8B30 : 0x8B31); glShaderSource(s[j], 3, p, NULL); glCompileShader(s[j]); glGetShaderiv(s[j], 0x8B81, &ok); if (!ok) { fails++; fprintf(o, "FAIL compile %s %d\n", NAME[k], j); } glAttachShader(prog[k], s[j]); }
@@ -85,11 +91,12 @@ int main(int c, char **v)
         use(1, W, H); draw(0x01020304, 1, 1); want(NAME[1], "lower left", 50, 50, 0xFFFFFF); want(NAME[1], "upper right", 250, 200, 0x0000FF);
         glBindTexture(0x0DE1, tn); draw(0, 1, 1); want(NAME[1], "100x60 lower left", 150, 50, 0xFFFFFF); want(NAME[1], "100x60 right of the middle", 170, 50, 0x00FFFF); want(NAME[1], "100x60 upper edge", 5, 238, 0xFF00FF); want(NAME[1], "100x60 right edge", 318, 238, 0x0000FF);
         glBindTexture(0x0DE1, t1); use(2, W, H); draw(0x80FF4080, 1, 1); want(NAME[2], "lower left", 50, 50, 0x80FF40); glEnable(0x0BE2); glBlendFunc(0x0302, 0x0303); glClear(0x4000); draw(0xFFFFFF80, 1, 1); want(NAME[2], "blended, half", 50, 50, 0x808080); want(NAME[2], "blended, 0.2 x half", 250, 50, 0x001A1A); glDisable(0x0BE2);
-        glClear(0x4000); use(3, W, H); glUniform1f(glGetUniformLocation(prog[3], "CC_alpha_value"), 0.5f); draw(0xFFFFFFFF, 1, 1); want(NAME[3], "kept", 50, 50, 0xFFFFFF); want(NAME[3], "cut off", 250, 50, 0x000000);
+        glClear(0x4000); use(3, W, H); glUniform1f(glGetUniformLocation(prog[3], "CC_alpha_value"), 0.5f); draw(0xFFFFFFFF, 1, 1); want(NAME[3], "kept", 50, 50, 0xFFFFFF); want(NAME[3], "cut off", 250, 50, 0x000000); glClear(0x4000); draw(0xFFFFFF60, 1, 1); want(NAME[3], "kept, vertex alpha 0x60", 50, 50, 0xFFFFFF); want(NAME[3], "cut off, vertex alpha 0x60", 250, 50, 0x000000);
         glEnable(0x0BE2); glClear(0x4000); glBindTexture(0x0DE1, t2); use(4, W, H); draw(0xFF8040FF, 1, 1); want(NAME[4], "full", 50, 50, 0xFF8040); want(NAME[4], "a quarter", 250, 50, 0x402010); glDisable(0x0BE2);
         glClear(0x4000); glBindTexture(0x0DE1, t1); use(5, W, H); glUniform4f(glGetUniformLocation(prog[5], "u_color"), 0.5f, 1, 0.25f, 1); draw(0x12345678, 1, 1); want(NAME[5], "", 50, 50, 0x80FF40);
         use(6, W, H); glUniform4f(glGetUniformLocation(prog[6], "u_color"), 1, 0.5f, 0, 1); draw(0x12345678, 1, 1); want(NAME[6], "", 50, 50, 0xFF8000);
         glClear(0x4000); use(7, W, H); { VT q[4]; quadv(q, 0, 0, 200, 200, -1, -1, 1, 1, 0xFF804080); arrays((const char *)q); glDrawArrays(5, 0, 4); } want(NAME[7], "centre, x alpha", 100, 100, 0x804020); want(NAME[7], "near the rim", 100, 5, 0x804020); want(NAME[7], "corner is empty", 8, 8, 0x000000);
+        checks++; k = 0; glGetIntegerv(0x8069, &k); if (k != (int)t1) { fails++; fprintf(o, "FAIL texture bound after the dots: %d want %u\n", k, t1); }
         glBindTexture(0x0DE1, t1); use(2, W, H); draw(0xFFFFFFFF, 1, 1); want(NAME[2], "after the dots", 50, 50, 0xFFFFFF);
         {   VT q[8]; static const unsigned short ix[12] = { 0, 1, 2, 3, 2, 1, 4, 5, 6, 7, 6, 5 }; quadv(q, 0, 0, 100, 100, 0, 0, 0.4f, 0.4f, 0xFF0000FF); quadv(q + 4, 200, 100, 300, 200, 0, 0, 0.4f, 0.4f, 0x00FF00FF); glClear(0x4000);
             glBindBuffer(0x8892, vb[0]); glBufferData(0x8892, sizeof q, q, 0x88E8); arrays(NULL); glBindBuffer(0x8892, 0); glBindBuffer(0x8893, vb[1]); glBufferData(0x8893, sizeof ix, ix, 0x88E4); glDrawElements(4, 12, 0x1403, NULL); glBindBuffer(0x8893, 0);
@@ -107,5 +114,7 @@ int main(int c, char **v)
             } while ((double)(b.QuadPart - a.QuadPart) / f.QuadPart < sec);
             glFinish(); QueryPerformanceCounter(&b); fprintf(o, "%dx%d, 2 backgrounds + %d sprites of %dx%d: %.1f frames per second\n", sw, sh, sprites, sz, sz, fr / ((double)(b.QuadPart - a.QuadPart) / f.QuadPart)); fflush(o); }
     }
+    if (!sec && !round) {      /* the same in a new context: a game that changes to full screen deletes the old one first */
+        BOOL(WINAPI *dcx)(HGLRC) = (void *)GetProcAddress(m, "wglDeleteContext"); round = 1; mc(NULL, NULL); dcx(rc); rc = cc(dc); if (rc && mc(dc, rc)) { fprintf(o, "second context\n"); goto again; } fails++; fprintf(o, "FAIL no second context\n"); }
     fprintf(o, "done, %d of %d failed\n", fails, checks); fclose(o); if (sec && c > 7) ChangeDisplaySettingsA(NULL, 0); return fails;
 }
