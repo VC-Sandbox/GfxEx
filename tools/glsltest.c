@@ -92,6 +92,20 @@ again:
         glBindTexture(0x0DE1, tn); draw(0, 1, 1); want(NAME[1], "100x60 lower left", 150, 50, 0xFFFFFF); want(NAME[1], "100x60 right of the middle", 170, 50, 0x00FFFF); want(NAME[1], "100x60 upper edge", 5, 238, 0xFF00FF); want(NAME[1], "100x60 right edge", 318, 238, 0x0000FF);
         glBindTexture(0x0DE1, t1); use(2, W, H); draw(0x80FF4080, 1, 1); want(NAME[2], "lower left", 50, 50, 0x80FF40); glEnable(0x0BE2); glBlendFunc(0x0302, 0x0303); glClear(0x4000); draw(0xFFFFFF80, 1, 1); want(NAME[2], "blended, half", 50, 50, 0x808080); want(NAME[2], "blended, 0.2 x half", 250, 50, 0x001A1A); glDisable(0x0BE2);
         glClear(0x4000); use(3, W, H); glUniform1f(glGetUniformLocation(prog[3], "CC_alpha_value"), 0.5f); draw(0xFFFFFFFF, 1, 1); want(NAME[3], "kept", 50, 50, 0xFFFFFF); want(NAME[3], "cut off", 250, 50, 0x000000); glClear(0x4000); draw(0xFFFFFF60, 1, 1); want(NAME[3], "kept, vertex alpha 0x60", 50, 50, 0xFFFFFF); want(NAME[3], "cut off, vertex alpha 0x60", 250, 50, 0x000000);
+        {   static const unsigned short ix[12] = { 0, 1, 2, 3, 2, 1, 4, 5, 6, 7, 6, 5 }; VT q[8]; int j, bl;
+            static const struct { const char *n; U a, b; int off, cnt; U k, c; } T[] = { { "offset 6, alpha 0/255", 0xFFFFFF00, 0xFFFFFFFF, 6, 6, 0xFFFFFF, 0 }, { "offset 6, alpha 255/60", 0xFFFFFFFF, 0xFFFFFF60, 6, 6, 0xFFFFFF, 0 }, { "one draw, alpha 0/255", 0xFFFFFF00, 0xFFFFFFFF, 0, 12, 0xFFFFFF, 0 }, { "one draw, alpha 255/0", 0xFFFFFFFF, 0xFFFFFF00, 0, 12, 0xFFFFFF, 0 } };
+            for (j = 0; j < 4; j++) for (bl = 0; bl < 2; bl++) {
+                quadv(q, 0, 0, 0, 0, 0, 0, 1, 1, T[j].a); quadv(q + 4, 0, 0, W, H, 0, 0, 1, 1, T[j].b); glClear(0x4000); if (bl) { glBindBuffer(0x8892, vb[0]); glBufferData(0x8892, sizeof q, q, 0x88E8); arrays(NULL); glBindBuffer(0x8892, 0); glBindBuffer(0x8893, vb[1]); glBufferData(0x8893, sizeof ix, ix, 0x88E4); glDrawElements(4, T[j].cnt, 0x1403, (const void *)(ULONG_PTR)(T[j].off * 2)); glBindBuffer(0x8893, 0); }
+                else { arrays((const char *)q); glDrawElements(4, T[j].cnt, 0x1403, ix + T[j].off); } fprintf(o, "%s ", bl ? "vbo" : "mem"); want(T[j].n, "kept", 50, 50, T[j].k); fprintf(o, "    "); want(T[j].n, "cut off", 250, 50, T[j].c); }
+            glClear(0x4000); draw(0xFFFFFF00, 1, 1); want("vertex alpha 0", "kept", 50, 50, 0xFFFFFF); want("vertex alpha 0", "cut off", 250, 50, 0);
+            /* blended: limit from the first drawn vertex */
+            glEnable(0x0BE2); glBlendFunc(1, 0); for (j = 0; j < 2; j++) { quadv(q, 0, 0, 0, 0, 0, 0, 1, 1, T[j].a); quadv(q + 4, 0, 0, W, H, 0, 0, 1, 1, T[j].b); arrays((const char *)q); for (bl = 0; bl < 2; bl++) { glClear(0x4000); if (bl) { glBindBuffer(0x8893, vb[1]); glDrawElements(4, 6, 0x1403, (const void *)12); glBindBuffer(0x8893, 0); } else glDrawElements(4, 6, 0x1403, ix + 6); want("blended offset 6", "kept", 50, 50, 0xFFFFFF); want("blended offset 6", "cut off", 250, 50, 0); } }
+            glBlendFunc(0x0302, 0x0303);
+            {   void (WINAPI *sf)(U, int, U) = (void *)GetProcAddress(m, "glStencilFunc"); void (WINAPI *so)(U, U, U) = (void *)GetProcAddress(m, "glStencilOp");     /* as a clipping node: stencil by the sprites, then the content */
+                static const U CA[3][2] = { { 0xFFFFFF00, 0xFFFFFF00 }, { 0xFFFFFF00, 0xFFFFFFFF }, { 0xFFFFFFFF, 0xFFFFFF60 } };
+                for (j = 0; j < 3; j++) { glClear(0x4400); glEnable(0x0B90); sf(0x0200, 1, 1); so(0x1E01, 0x1E00, 0x1E00); quadv(q, 0, 0, 0, 0, 0, 0, 1, 1, CA[j][0]); quadv(q + 4, 0, 0, W, H, 0, 0, 1, 1, CA[j][1]); arrays((const char *)q); use(3, W, H); glDrawElements(4, 12, 0x1403, ix);
+                    sf(0x0202, 1, 1); so(0x1E00, 0x1E00, 0x1E00); use(0, W, H); draw(0xFF8040FF, 1, 1); glDisable(0x0B90); want("stencil by sprites", "content inside", 50, 50, 0xFF8040); want("stencil by sprites", "content outside", 250, 50, 0); } }
+            glDisable(0x0BE2); }
         glEnable(0x0BE2); glClear(0x4000); glBindTexture(0x0DE1, t2); use(4, W, H); draw(0xFF8040FF, 1, 1); want(NAME[4], "full", 50, 50, 0xFF8040); want(NAME[4], "a quarter", 250, 50, 0x402010); glDisable(0x0BE2);
         glClear(0x4000); glBindTexture(0x0DE1, t1); use(5, W, H); glUniform4f(glGetUniformLocation(prog[5], "u_color"), 0.5f, 1, 0.25f, 1); draw(0x12345678, 1, 1); want(NAME[5], "", 50, 50, 0x80FF40);
         use(6, W, H); glUniform4f(glGetUniformLocation(prog[6], "u_color"), 1, 0.5f, 0, 1); draw(0x12345678, 1, 1); want(NAME[6], "", 50, 50, 0xFF8000);
@@ -114,7 +128,8 @@ again:
             } while ((double)(b.QuadPart - a.QuadPart) / f.QuadPart < sec);
             glFinish(); QueryPerformanceCounter(&b); fprintf(o, "%dx%d, 2 backgrounds + %d sprites of %dx%d: %.1f frames per second\n", sw, sh, sprites, sz, sz, fr / ((double)(b.QuadPart - a.QuadPart) / f.QuadPart)); fflush(o); }
     }
-    if (!sec && !round) {      /* the same in a new context: a game that changes to full screen deletes the old one first */
-        BOOL(WINAPI *dcx)(HGLRC) = (void *)GetProcAddress(m, "wglDeleteContext"); round = 1; mc(NULL, NULL); dcx(rc); rc = cc(dc); if (rc && mc(dc, rc)) { fprintf(o, "second context\n"); goto again; } fails++; fprintf(o, "FAIL no second context\n"); }
+    if (!sec && round < 2) {      /* the same in a new context: a game that changes to full screen deletes the old one first; then the other order */
+        BOOL(WINAPI *dcx)(HGLRC) = (void *)GetProcAddress(m, "wglDeleteContext"); HGLRC n; round++; if (round == 1) { mc(NULL, NULL); dcx(rc); rc = cc(dc); i = rc && mc(dc, rc); } else { n = cc(dc); i = n && mc(dc, n); dcx(rc); rc = n; }
+        if (i) { fprintf(o, "new context, %s\n", round == 1 ? "old one deleted before" : "old one deleted after"); goto again; } fails++; fprintf(o, "FAIL no new context\n"); }
     fprintf(o, "done, %d of %d failed\n", fails, checks); fclose(o); if (sec && c > 7) ChangeDisplaySettingsA(NULL, 0); return fails;
 }

@@ -119,7 +119,7 @@ static void copy_to(unsigned tex, int w, int h)
 /* draw w x h of texture tex (pw x ph) into the lower left corner of the back buffer, every state put back */
 static void draw_back(unsigned tex, int w, int h, int pw, int ph)
 {
-    float s = (float)w / pw, t = (float)h / ph; int mode;
+    float s = (float)w / pw, t = (float)h / ph; int mode, mf = 0x2600;
     REAL(P_U, OGL_glPushAttrib)(0x000FFFFF); REAL(P_IV, OGL_glGetIntegerv)(0x0BA0, &mode);
     if (real_active()) { real_active()(0x84C1); GLU(glDisable, GLT_TEXTURE_2D); real_active()(0x84C0); }
     GLU(glDisable, 0x0B71); GLU(glDisable, 0x0BE2); GLU(glDisable, 0x0BC0); GLU(glDisable, 0x0B50); GLU(glDisable, 0x0B60); GLU(glDisable, 0x0C11); GLU(glDisable, 0x0B44); GLU(glDisable, 0x0B90);
@@ -128,11 +128,12 @@ static void draw_back(unsigned tex, int w, int h, int pw, int ph)
     {   typedef void (WINAPI *T)(int, int, int, int); REAL(T, OGL_glViewport)(0, 0, w, h); }
     {   typedef void (WINAPI *T)(GLenum, GLenum, int); REAL(T, OGL_glTexEnvi)(0x2300, 0x2200, 0x1E01); }
     GLU(glEnable, GLT_TEXTURE_2D); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, tex);
+    {   typedef void (WINAPI *T)(GLenum, GLenum, int *); REAL(T, OGL_glGetTexParameteriv)(GLT_TEXTURE_2D, 0x2801, &mf); if (mf != 0x2600) REAL(P_TPI, OGL_glTexParameteri)(GLT_TEXTURE_2D, 0x2801, 0x2600); }      /* a mipmap filter without mipmaps would draw no texture */
     GLU(glMatrixMode, 0x1702); GL0(glPushMatrix); GL0(glLoadIdentity); GLU(glMatrixMode, 0x1701); GL0(glPushMatrix); GL0(glLoadIdentity); GLU(glMatrixMode, 0x1700); GL0(glPushMatrix); GL0(glLoadIdentity);
     GLU(glBegin, 7);
     REAL(P_F2, OGL_glTexCoord2f)(0, 0); REAL(P_F2, OGL_glVertex2f)(-1, -1); REAL(P_F2, OGL_glTexCoord2f)(s, 0); REAL(P_F2, OGL_glVertex2f)(1, -1);
     REAL(P_F2, OGL_glTexCoord2f)(s, t); REAL(P_F2, OGL_glVertex2f)(1, 1); REAL(P_F2, OGL_glTexCoord2f)(0, t); REAL(P_F2, OGL_glVertex2f)(-1, 1);
-    GL0(glEnd);
+    GL0(glEnd); if (mf != 0x2600) REAL(P_TPI, OGL_glTexParameteri)(GLT_TEXTURE_2D, 0x2801, mf);
     GL0(glPopMatrix); GLU(glMatrixMode, 0x1701); GL0(glPopMatrix); GLU(glMatrixMode, 0x1702); GL0(glPopMatrix); GLU(glMatrixMode, mode);
     GL0(glPopAttrib);
 }
@@ -179,9 +180,10 @@ static void WINAPI x_glBindFramebuffer(GLenum tgt, unsigned id)
     fb_store();
     g_cur_fb = id; if (id) g_fb[id].used = 1;
     g_restore = g_fb[id].valid && (id || g_win_keep);
-    if (!id && g_restore) fb_draws(0);                           /* the window's picture at once: SwapBuffers or a read may be next */
+    if (!id && g_restore) { fb_draws(0); g_touched = 0; }      /* the window's picture at once: SwapBuffers or a read may be next; it equals what is kept */
 }
-static void WINAPI x_glDeleteFramebuffers(int n, const unsigned *ids) { int i; for (i = 0; i < n; i++) if (ids[i] && ids[i] < FB_MAX) { if (ids[i] == g_cur_fb) { g_touched = 0; x_glBindFramebuffer(0, 0); } g_fb[ids[i]].used = 0; g_fb[ids[i]].valid = 0; } }
+static void WINAPI x_glDeleteFramebuffers(int n, const unsigned *ids) { int i; for (i = 0; i < n; i++) if (ids[i] && ids[i] < FB_MAX) { if (ids[i] == g_cur_fb) x_glBindFramebuffer(0, 0); g_fb[ids[i]].used = 0; g_fb[ids[i]].valid = 0; } }
+static void fbo_detach(unsigned tex) { int i; for (i = 1; i < FB_MAX; i++) if (g_fb[i].tex == tex) { g_fb[i].tex = 0; g_fb[i].valid = 0; if (i == (int)g_cur_fb) g_restore = 0; } }      /* this texture is deleted */
 static GLubyte WINAPI x_glIsFramebuffer(unsigned id) { return id && id < FB_MAX && g_fb[id].used; }
 static GLenum WINAPI x_glCheckFramebufferStatus(GLenum tgt)
 {
@@ -273,8 +275,8 @@ void WINAPI glTexImage2D(GLenum tgt, int lvl, int ifmt, int w, int h, int border
 }
 #include "ogl_glsl.c"
 #define BEFORE_DRAW() do { if (g_fbo > 0) fb_draws(0); if (g_glsl > 0 && g_prog) glsl_apply(); else if (g_fbo > 0) coords_push(); } while (0)
-void WINAPI glDrawArrays(GLenum m, int first, int n) { g_first = first; BEFORE_DRAW(); REAL(P_DA, OGL_glDrawArrays)(m, first, n); glsl_after(); if (g_scaled) coords_pop(); }
-void WINAPI glDrawElements(GLenum m, int n, GLenum t, const void *i) { g_first = 0; BEFORE_DRAW(); REAL(P_DE, OGL_glDrawElements)(m, n, t, i); glsl_after(); if (g_scaled) coords_pop(); }
+void WINAPI glDrawArrays(GLenum m, int first, int n) { g_first = first; g_itype = 0; BEFORE_DRAW(); REAL(P_DA, OGL_glDrawArrays)(m, first, n); glsl_after(); if (g_scaled) coords_pop(); }
+void WINAPI glDrawElements(GLenum m, int n, GLenum t, const void *i) { g_itype = t; g_iptr = i; BEFORE_DRAW(); REAL(P_DE, OGL_glDrawElements)(m, n, t, i); glsl_after(); if (g_scaled) coords_pop(); }
 void WINAPI glCallList(unsigned l) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glCallList, l); if (g_scaled) coords_pop(); }
 void WINAPI glCallLists(int n, GLenum t, const void *l) { typedef void (WINAPI *T)(int, GLenum, const void *); if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(T, OGL_glCallLists)(n, t, l); if (g_scaled) coords_pop(); }
 void WINAPI glBegin(GLenum m) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glBegin, m); }
@@ -324,14 +326,90 @@ void WINAPI glReadPixels(int x, int y, int w, int h, GLenum f, GLenum t, void *p
     if (g_fbo > 0 && g_restore) { int ps[8]; BYTE b[4]; fb_draws(0); store_off(ps); REAL(T, OGL_glReadPixels)(0, 0, 1, 1, 0x1908, 0x1401, b); store_set(ps); }      /* ATI's Windows 98 driver: the first read after drawing can give the picture before */
     REAL(T, OGL_glReadPixels)(x, y, w, h, f, t, px);
 }
-void WINAPI glCopyTexSubImage2D(GLenum g, int l, int x, int y, int sx, int sy, int w, int h) { if (g_fbo > 0 && g_restore) fb_draws(0); REAL(P_CTS, OGL_glCopyTexSubImage2D)(g, l, x, y, sx, sy, w, h); }
-void WINAPI glCopyTexImage2D(GLenum g, int l, GLenum f, int x, int y, int w, int h, int b) { typedef void (WINAPI *T)(GLenum, int, GLenum, int, int, int, int, int); if (g_fbo > 0 && g_restore) fb_draws(0); REAL(T, OGL_glCopyTexImage2D)(g, l, f, x, y, w, h, b); }
-/* the context all of this belongs to is gone: names and states start again (a game that changes to full screen makes a new one) */
-static void emu_reset(void)
+void WINAPI glCopyTexSubImage2D(GLenum g, int l, int x, int y, int sx, int sy, int w, int h)
 {
-    int i; for (i = 0; i < SH_MAX; i++) if (g_sh[i].src) HeapFree(GetProcessHeap(), 0, g_sh[i].src);
-    ZeroMemory(g_sh, sizeof g_sh); ZeroMemory(g_pr, sizeof g_pr); ZeroMemory(g_at, sizeof g_at); ZeroMemory(&g_ap, sizeof g_ap); g_prog = g_abuf = g_disc = 0;
-    ZeroMemory(g_tx, sizeof g_tx); ZeroMemory(g_fb, sizeof g_fb); ZeroMemory(g_bound, sizeof g_bound); g_cur_fb = g_unit = g_aux = g_rb_bound = 0; g_aux_w = g_aux_h = 0; g_touched = g_restore = g_npot_any = g_scaled = 0;
+    P_CTS f = REAL(P_CTS, OGL_glCopyTexSubImage2D); int t = 0;
+    if (g_fbo > 0 && g_restore) fb_draws(0);
+    f(g, l, x, y, sx, sy, w, h);
+    if (g_npot_any && g == GLT_TEXTURE_2D && !l && w > 0 && h > 0) REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t);
+    if (t > 0 && t < TX_MAX && g_tx[t].w) {                      /* its edges in the padding, as in pad_edges */
+        int tw = g_tx[t].w, th = g_tx[t].h, r = x + w == tw && g_tx[t].pw > tw, u = y + h == th && g_tx[t].ph > th;
+        if (r) f(g, 0, tw, y, sx + w - 1, sy, 1, h);
+        if (u) f(g, 0, x, th, sx, sy + h - 1, w, 1);
+        if (r && u) f(g, 0, tw, th, sx + w - 1, sy + h - 1, 1, 1);
+    }
+}
+void WINAPI glCopyTexImage2D(GLenum g, int l, GLenum f, int x, int y, int w, int h, int b) { typedef void (WINAPI *T)(GLenum, int, GLenum, int, int, int, int, int); if (g_fbo > 0 && g_restore) fb_draws(0); REAL(T, OGL_glCopyTexImage2D)(g, l, f, x, y, w, h, b); }
+/* Each context has its own state, and contexts that share their lists have one set of names. The variables above hold those of
+ * the context in use (g_cx); wglMakeCurrent puts them away and fetches the other context's. While the context in use is
+ * current on another thread nothing is exchanged: both threads work on the same variables. */
+typedef struct { void *p; DWORD n; } CXV;
+#define V(x) { &x, sizeof x }
+static const CXV CX_NAMES[] = { V(g_sh), V(g_pr), V(g_disc), V(g_tx), V(g_fb), V(g_npot_any), V(g_aux), V(g_aux_w), V(g_aux_h), V(g_aux_pw), V(g_aux_ph), { NULL, 0 } };
+static const CXV CX_STATE[] = { V(g_at), V(g_ap), V(g_prog), V(g_abuf), V(g_bound), V(g_unit), V(g_cur_fb), V(g_rb_bound), V(g_touched), V(g_restore), V(g_scaled), { NULL, 0 } };
+#undef V
+typedef struct { int refs; BYTE *kept; } CXN;                    /* names, for one or more contexts */
+typedef struct CX { struct CX *next; HGLRC rc; CXN *names; BYTE *kept; } CX;
+static CX *g_cxs, *g_cx; static CXN *g_cxn; static DWORD g_cx_thread;      /* all; in use: context, names, the thread it is current on */
+static void cx_zero(const CXV *v) { for (; v->p; v++) ZeroMemory(v->p, v->n); }
+static void cx_put(const CXV *v, BYTE **k)
+{
+    const CXV *i; DWORD n = 0; BYTE *b;
+    for (i = v; i->p; i++) n += i->n;
+    if ((b = *k = (BYTE *)HeapAlloc(GetProcessHeap(), 0, n)) != NULL) for (i = v; i->p; i++) { CopyMemory(b, i->p, i->n); b += i->n; }
+}
+static void cx_get(const CXV *v, BYTE **k)
+{
+    BYTE *b = *k; if (!b) { cx_zero(v); return; }
+    for (; v->p; v++) { CopyMemory(v->p, b, v->n); b += v->n; }
+    HeapFree(GetProcessHeap(), 0, *k); *k = NULL;
+}
+static CX *cx_find(HGLRC rc)
+{
+    CX *c; for (c = g_cxs; c; c = c->next) if (c->rc == rc) return c;
+    if (!(c = (CX *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *c))) return NULL;
+    if (!(c->names = (CXN *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *c->names))) { HeapFree(GetProcessHeap(), 0, c); return NULL; }
+    c->names->refs = 1; c->rc = rc; c->next = g_cxs; g_cxs = c; return c;
+}
+static void cx_names(CXN *n) { if (n == g_cxn) return; if (g_cxn) cx_put(CX_NAMES, &g_cxn->kept); cx_get(CX_NAMES, &n->kept); g_cxn = n; }
+static void cx_current(HGLRC rc)
+{
+    CX *c; DWORD t = GetCurrentThreadId();
+    if (!g_fbo && g_glsl <= 0) return;                           /* nothing is emulated in this program */
+    EnterCriticalSection(&g_cs);
+    if (!rc) { if (g_cx_thread == t) g_cx_thread = 0; }
+    else if ((!g_cx_thread || g_cx_thread == t) && (c = cx_find(rc)) != NULL) {
+        if (c != g_cx) { if (g_cx) cx_put(CX_STATE, &g_cx->kept); cx_names(c->names); cx_get(CX_STATE, &c->kept); g_cx = c; }
+        g_cx_thread = t;
+    }
+    LeaveCriticalSection(&g_cs);
+}
+static void cx_unname(CXN *n)                                    /* one context fewer has these names */
+{
+    int i; if (--n->refs) return;
+    cx_names(n);                                                 /* the last: the shaders' texts are freed too */
+    for (i = 0; i < SH_MAX; i++) if (g_sh[i].src) HeapFree(GetProcessHeap(), 0, g_sh[i].src);
+    cx_zero(CX_NAMES); g_cxn = NULL; HeapFree(GetProcessHeap(), 0, n);
+}
+static void cx_share(HGLRC a, HGLRC b)                           /* b gets a's names */
+{
+    CX *x, *y; CXN *n; if (!g_fbo && g_glsl <= 0) return;
+    EnterCriticalSection(&g_cs);
+    if ((x = cx_find(a)) != NULL && (y = cx_find(b)) != NULL && x->names != y->names) { n = y->names; y->names = x->names; x->names->refs++; cx_unname(n); if (g_cx) cx_names(g_cx->names); }
+    LeaveCriticalSection(&g_cs);
+}
+static void cx_delete(HGLRC rc)
+{
+    CX **p, *c;
+    EnterCriticalSection(&g_cs);
+    for (p = &g_cxs; (c = *p) != NULL && c->rc != rc; p = &c->next) ;
+    if (c) {
+        *p = c->next; if (c == g_cx) { cx_zero(CX_STATE); g_cx = NULL; g_cx_thread = 0; }
+        cx_unname(c->names); if (g_cx) cx_names(g_cx->names);
+        if (c->kept) HeapFree(GetProcessHeap(), 0, c->kept);
+        HeapFree(GetProcessHeap(), 0, c);
+    }
+    LeaveCriticalSection(&g_cs);
 }
 /* names wglGetProcAddress answers from here */
 static const struct { const char *n; void *f; } FBO_FN[] = {

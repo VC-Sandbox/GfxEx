@@ -21,7 +21,7 @@ static struct { BYTE used, linked, kind, premul; unsigned vs, fs; struct { char 
 static struct { BYTE en, norm; int size; GLenum type; int stride; const void *p; unsigned buf; float cur[4]; } g_at[AT_MAX];
 static unsigned g_prog, g_abuf; static int g_glsl = -1;
 typedef void (WINAPI *P_BB)(GLenum, unsigned); typedef void (WINAPI *P_PTR)(int, GLenum, int, const void *); typedef void (WINAPI *P_C4)(const float *);
-static struct { int set, texon, disc, atest, kind; unsigned prog; DWORD serial; float ts, tt, tx; BYTE cs[3]; unsigned buf; float aref; } g_ap;       /* what the fixed functions are set to */
+static struct { int set, texon, disc, atest, texa, kind; unsigned prog; DWORD serial; float ts, tt, tx; BYTE cs[3]; unsigned buf; float aref; } g_ap;       /* what the fixed functions are set to */
 static unsigned g_disc;
 static P_BB real_bindbuf(void) { static P_BB f; typedef PROC (WINAPI *T)(LPCSTR); if (!f) f = (P_BB)REAL(T, OGL_wglGetProcAddress)("glBindBufferARB"); return f; }
 
@@ -149,7 +149,8 @@ static int link_program(int p)
 
 /* ---- a draw with a program ---- */
 static void env_mode(int u, int kind) { typedef void (WINAPI *T)(GLenum, GLenum, int); T e = REAL(T, OGL_glTexEnvi); (void)u;
-    if (kind == 0) e(0x2300, 0x2200, 0x2100);                                                          /* MODULATE */
+    if (kind == 2) { e(0x2300, 0x2200, 0x8570); e(0x2300, 0x8571, 0x2100); e(0x2300, 0x8580, 0x1702); e(0x2300, 0x8590, 0x0300); e(0x2300, 0x8581, 0x8577); e(0x2300, 0x8591, 0x0300); e(0x2300, 0x8572, 0x1E01); e(0x2300, 0x8588, 0x1702); e(0x2300, 0x8598, 0x0302); }      /* texture.rgb * colour.rgb, texture.a */
+    else if (kind == 0) e(0x2300, 0x2200, 0x2100);                                                          /* MODULATE */
     else { e(0x2300, 0x2200, 0x8570); e(0x2300, 0x8571, 0x2100); e(0x2300, 0x8580, 0x8578); e(0x2300, 0x8590, 0x0300); e(0x2300, 0x8581, 0x8577); e(0x2300, 0x8591, 0x0302); e(0x2300, 0x8572, 0x1E01); e(0x2300, 0x8588, 0x8578); e(0x2300, 0x8598, 0x0302); } }      /* previous.rgb * primary.a, previous.a */
 static void disc_unit1(int on)
 {
@@ -168,7 +169,23 @@ static void pointer(int which, int loc)                       /* 0 position, 1 c
     else if (which == 1) REAL(P_PTR, OGL_glColorPointer)(g_at[loc].size, g_at[loc].type, g_at[loc].stride, g_at[loc].p);
     else REAL(P_PTR, OGL_glTexCoordPointer)(g_at[loc].size, g_at[loc].type, g_at[loc].stride, g_at[loc].p);
 }
-static int g_first;
+static int g_first; static GLenum g_itype; static const void *g_iptr;
+/* the first vertex of a glDrawElements, from the program's memory or its index buffer */
+static int first_index(void)
+{
+    int b = 0; BYTE c[4] = { 0 }; const BYTE *q = (const BYTE *)g_iptr; int n = g_itype == 0x1401 ? 1 : g_itype == 0x1403 ? 2 : 4;
+    if (real_bindbuf()) REAL(P_IV, OGL_glGetIntegerv)(0x8895, &b);
+    if (b) { typedef void (WINAPI *T)(GLenum, INT_PTR, INT_PTR, void *); typedef PROC (WINAPI *TP)(LPCSTR); static T f; if (!f) f = (T)REAL(TP, OGL_wglGetProcAddress)("glGetBufferSubDataARB"); if (f) f(0x8893, (INT_PTR)q, n, c); }
+    else if (q) CopyMemory(c, q, n);
+    return *(int *)c;
+}
+/* the fragments' alpha is not used (stencil only, or no blending): the texture's alone can go to the alpha test, as in the shader */
+static int alpha_unused(void)
+{
+    int f = 0; if (!REAL(P_ISE, OGL_glIsEnabled)(0x0BE2)) return 1;
+    if (!REAL(P_ISE, OGL_glIsEnabled)(0x0B90)) return 0;
+    REAL(P_IV, OGL_glGetIntegerv)(0x0B92, &f); return f == 0x0200;
+}
 /* the first vertex's alpha: the shader tests the texture's alpha, the fixed test sees texture x vertex, so the limit is scaled by it */
 static float first_alpha(int p)
 {
@@ -176,6 +193,7 @@ static float first_alpha(int p)
     if (l < 0) return g_pr[p].u_col >= 0 ? g_pr[p].u[g_pr[p].u_col].v[3] : 1;
     if (!g_at[l].en) return g_at[l].cur[3];
     if (g_at[l].type != 0x1401 || g_at[l].size != 4) return 1;
+    if (g_itype) g_first = first_index();
     q = (const BYTE *)g_at[l].p + g_first * (g_at[l].stride ? g_at[l].stride : 4);
     if (g_at[l].buf) {
         typedef void (WINAPI *T)(GLenum, INT_PTR, INT_PTR, void *); typedef PROC (WINAPI *TP)(LPCSTR); static T f; if (!f) f = (T)REAL(TP, OGL_wglGetProcAddress)("glGetBufferSubDataARB");
@@ -204,7 +222,8 @@ static void glsl_apply(void)
         if (s != g_ap.ts || r != g_ap.tt || o != g_ap.tx) { m[0] = s; m[5] = r; m[12] = m[13] = o; GLU(glMatrixMode, 0x1702); REAL(P_LM, OGL_glLoadMatrixf)(m); GLU(glMatrixMode, 0x1700); g_ap.ts = s; g_ap.tt = r; g_ap.tx = o; }
     }
     if (at != g_ap.atest) { if (at) GLU(glEnable, 0x0BC0); else GLU(glDisable, 0x0BC0); g_ap.atest = at; g_ap.aref = -1; }
-    if (at) { float a = g_pr[p].u_alpha >= 0 ? g_pr[p].u[g_pr[p].u_alpha].v[0] : 0; if (a > 0) a *= first_alpha(p); if (a != g_ap.aref) { typedef void (WINAPI *T)(GLenum, float); REAL(T, OGL_glAlphaFunc)(0x0204, a); g_ap.aref = a; } }
+    {   int ta = at && alpha_unused(); if (ta != g_ap.texa) { env_mode(0, ta ? 2 : 0); g_ap.texa = ta; } }
+    if (at) { float a = g_pr[p].u_alpha >= 0 ? g_pr[p].u[g_pr[p].u_alpha].v[0] : 0; if (a > 0 && !g_ap.texa) a *= first_alpha(p); if (a != g_ap.aref) { typedef void (WINAPI *T)(GLenum, float); REAL(T, OGL_glAlphaFunc)(0x0204, a); g_ap.aref = a; } }
     if (g_ap.prog != g_prog || g_ap.serial != g_pr[p].serial) {
         const float *a = NULL; float x[16];
         if (g_pr[p].u_mvp >= 0) a = g_pr[p].u[g_pr[p].u_mvp].v;
@@ -258,7 +277,7 @@ static void WINAPI g_glBindAttribLocation(unsigned p, unsigned loc, const char *
 static int WINAPI g_glGetAttribLocation(unsigned p, const char *n) { return p < PR_MAX ? attr_loc(p, n) : -1; }
 static void WINAPI g_glLinkProgram(unsigned p) { if (p && p < PR_MAX) { unsigned k; g_pr[p].linked = link_program(p); g_pr[p].serial++; for (k = 0; k < 2; k++) { unsigned s = k ? g_pr[p].fs : g_pr[p].vs; if (s && g_sh[s].used == 2 && g_pr[p].linked) sh_free(s); } } }
 static void WINAPI g_glGetProgramiv(unsigned p, GLenum n, int *v) { *v = 0; if (p >= PR_MAX) return; if (n == 0x8B82 || n == 0x8B83) *v = g_pr[p].linked; else if (n == 0x8B85) *v = 2; else if (n == 0x8B86) *v = g_pr[p].nu; }
-static void WINAPI g_glUseProgram(unsigned p) { if (p >= PR_MAX) return; if (!p && g_prog && g_ap.set) { int i; GLU(glDisable, GLT_TEXTURE_2D); GLU(glDisable, 0x0BC0); if (g_ap.disc) disc_unit1(0); for (i = 0; i < 3; i++) if (g_ap.cs[i]) GLU(glDisableClientState, i == 0 ? 0x8074 : i == 1 ? 0x8076 : 0x8078); GLU(glMatrixMode, 0x1702); GL0(glLoadIdentity); GLU(glMatrixMode, 0x1700); g_ap.set = 0; } g_prog = p; }
+static void WINAPI g_glUseProgram(unsigned p) { if (p >= PR_MAX) return; if (!p && g_prog && g_ap.set) { int i; GLU(glDisable, GLT_TEXTURE_2D); GLU(glDisable, 0x0BC0); if (g_ap.disc) disc_unit1(0); if (g_ap.texa) env_mode(0, 0); for (i = 0; i < 3; i++) if (g_ap.cs[i]) GLU(glDisableClientState, i == 0 ? 0x8074 : i == 1 ? 0x8076 : 0x8078); GLU(glMatrixMode, 0x1702); GL0(glLoadIdentity); GLU(glMatrixMode, 0x1700); g_ap.set = 0; } g_prog = p; }
 static int WINAPI g_glGetUniformLocation(unsigned p, const char *n) { return p < PR_MAX ? uni_find(p, n) : -1; }
 static void setu(int l, const float *v, int n) { UNI *u; if (!g_prog || l < 0 || l >= g_pr[g_prog].nu) return; u = &g_pr[g_prog].u[l]; if (memcmp(u->v, v, n * 4)) { CopyMemory(u->v, v, n * 4); g_pr[g_prog].serial++; } }
 static void setui(int l, const int *v, int n) { float f[4]; int i; for (i = 0; i < n; i++) f[i] = (float)v[i]; setu(l, f, n); }

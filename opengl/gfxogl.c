@@ -149,12 +149,12 @@ HGLRC WINAPI wglCreateLayerContext(HDC dc, int layer)
     lprintf("wglCreateLayerContext(dc %08lx, layer %d) -> %08lx\r\n", (DWORD)(ULONG_PTR)dc, layer, (DWORD)(ULONG_PTR)r);
     return r;
 }
-static HGLRC g_rc; static void emu_reset(void);                  /* the context the emulation's state belongs to: the first one made current */
+static void cx_current(HGLRC rc), cx_share(HGLRC a, HGLRC b), cx_delete(HGLRC rc);      /* ogl_fbo.c: the emulation's state of each context */
 BOOL WINAPI wglDeleteContext(HGLRC rc)
 {
-    typedef BOOL (WINAPI *T)(HGLRC); typedef HGLRC (WINAPI *TC)(void);
-    HGLRC cur = REAL(TC, OGL_wglGetCurrentContext)(); BOOL r = REAL(T, OGL_wglDeleteContext)(rc);
-    if (r && rc && rc == g_rc) { if (cur && cur != rc) g_rc = cur; else { g_rc = NULL; emu_reset(); } }
+    typedef BOOL (WINAPI *T)(HGLRC);
+    BOOL r = REAL(T, OGL_wglDeleteContext)(rc);
+    if (r && rc) cx_delete(rc);
     lprintf("wglDeleteContext(%08lx) -> %d\r\n", (DWORD)(ULONG_PTR)rc, r);
     return r;
 }
@@ -162,6 +162,7 @@ BOOL WINAPI wglShareLists(HGLRC a, HGLRC b)
 {
     typedef BOOL (WINAPI *T)(HGLRC, HGLRC);
     BOOL r = REAL(T, OGL_wglShareLists)(a, b);
+    if (r) cx_share(a, b);
     lprintf("wglShareLists(%08lx, %08lx) -> %d\r\n", (DWORD)(ULONG_PTR)a, (DWORD)(ULONG_PTR)b, r);
     return r;
 }
@@ -170,7 +171,7 @@ BOOL WINAPI wglMakeCurrent(HDC dc, HGLRC rc)
     typedef BOOL (WINAPI *T)(HDC, HGLRC);
     static LONG n;
     BOOL r = REAL(T, OGL_wglMakeCurrent)(dc, rc);
-    if (r && rc && !g_rc) g_rc = rc;
+    if (r) cx_current(rc);
     if (InterlockedIncrement(&n) <= 32 || !r)
         lprintf("wglMakeCurrent(dc %08lx, rc %08lx) -> %d (thread %08lx)\r\n", (DWORD)(ULONG_PTR)dc, (DWORD)(ULONG_PTR)rc, r, GetCurrentThreadId());
     return r;
@@ -364,7 +365,7 @@ void WINAPI glTexParameterfv(GLenum t, GLenum p, const float *v) { if (!v || !tp
 void WINAPI glDeleteTextures(int n, const unsigned *ids)
 {
     typedef void (WINAPI *T)(int, const unsigned *); int i;
-    if (ids) for (i = 0; i < n; i++) { if (ids[i] < NTEXP) g_tp[ids[i]].used = 0; if (ids[i] < TX_MAX) g_tx[ids[i]].w = 0; }
+    if (ids) for (i = 0; i < n; i++) { if (ids[i] < NTEXP) g_tp[ids[i]].used = 0; if (ids[i] < TX_MAX) g_tx[ids[i]].w = 0; if (ids[i]) fbo_detach(ids[i]); }
     REAL(T, OGL_glDeleteTextures)(n, ids);
 }
 
