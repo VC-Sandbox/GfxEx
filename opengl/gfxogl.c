@@ -173,12 +173,19 @@ BOOL WINAPI wglMakeCurrent(HDC dc, HGLRC rc)
     return r;
 }
 
+#include "ogl_fbo.c"
+
 /* glGetString: each name's answer once per context set-up (the extension list in lines of up to 900 characters) */
 const GLubyte *WINAPI glGetString(GLenum name)
 {
     typedef const GLubyte *(WINAPI *T)(GLenum);
     static LONG seen[5];
     const GLubyte *r = REAL(T, OGL_glGetString)(name);
+    if (name == GL_EXTENSIONS && r && fbo_mode()) {              /* the driver's list + what this layer adds */
+        static char *x; int n = lstrlenA((const char *)r);
+        if (!x && (x = (char *)HeapAlloc(GetProcessHeap(), 0, n + 64)) != NULL) { lstrcpyA(x, (const char *)r); if (n && x[n - 1] != ' ') lstrcatA(x, " "); lstrcatA(x, "GL_EXT_framebuffer_object "); }
+        if (x) r = (const GLubyte *)x;
+    }
     int k = name == GL_VENDOR ? 0 : name == GL_RENDERER ? 1 : name == GL_VERSION ? 2 : name == GL_EXTENSIONS ? 3 :
             name == GL_SHADING_LANGUAGE_VERSION ? 4 : -1;
     if (k < 0) { lprintf("glGetString(%04x) -> %s\r\n", name, r ? "(string)" : "NULL"); return r; }
@@ -198,7 +205,8 @@ static DWORD hash(const char *s) { DWORD h = 2166136261u; while (*s) h = (h ^ (B
 PROC WINAPI wglGetProcAddress(LPCSTR name)
 {
     typedef PROC (WINAPI *T)(LPCSTR);
-    PROC r = REAL(T, OGL_wglGetProcAddress)(name);
+    PROC r = (PROC)fbo_proc(name);
+    if (!r) r = REAL(T, OGL_wglGetProcAddress)(name);
     if ((ULONG_PTR)name > 0xFFFF) {
         DWORD h = hash(name); int i, dup = 0;
         EnterCriticalSection(&g_cs);
@@ -296,6 +304,7 @@ void WINAPI glClear(GLenum mask)
 {
     static LONG n; static int slow, nslow, done; LARGE_INTEGER t; DWORD u;
     if (!g_qf.QuadPart) QueryPerformanceFrequency(&g_qf);
+    fbo_clear(mask);
     QueryPerformanceCounter(&t); REAL(T_E, OGL_glClear)(mask); u = t_us(t);
     if (++n <= 12) lprintf("glClear #%ld mask %04x: %lu us\r\n", n, mask, u);
     if (u > 100000) { slow++; nslow++; } else slow = 0;
@@ -346,7 +355,7 @@ void WINAPI glTexParameterfv(GLenum t, GLenum p, const float *v) { if (!v || !tp
 void WINAPI glDeleteTextures(int n, const unsigned *ids)
 {
     typedef void (WINAPI *T)(int, const unsigned *); int i;
-    if (ids) for (i = 0; i < n; i++) if (ids[i] < NTEXP) g_tp[ids[i]].used = 0;
+    if (ids) for (i = 0; i < n; i++) { if (ids[i] < NTEXP) g_tp[ids[i]].used = 0; if (ids[i] < TX_MAX) g_tx[ids[i]].w = 0; }
     REAL(T, OGL_glDeleteTextures)(n, ids);
 }
 

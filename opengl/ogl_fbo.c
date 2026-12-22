@@ -1,0 +1,265 @@
+/* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
+/*
+ * ogl_fbo.c - framebuffer objects and non-power-of-two textures for drivers that have neither (ATI's Windows 9x driver,
+ * OpenGL 1.3). Part of gfxogl.c.
+ *
+ * Framebuffer objects: everything is drawn into the window's back buffer. When the program leaves a framebuffer it drew
+ * into, the drawn part is copied into the attached texture (glCopyTexSubImage2D, on the card); when it comes back without
+ * clearing first, the texture is drawn into the back buffer again. The window's own picture is kept the same way only where
+ * programs draw to the window, then to a framebuffer, then to the window again (g_win_keep). Limits: a framebuffer cannot
+ * be larger than the window; depth and stencil are the window's and are lost at a change; one colour texture (2D, level 0).
+ * Used only by programs that stop without framebuffer objects (fbo_mode).
+ *
+ * Non-power-of-two textures: the driver refuses them. The texture is made in the next power-of-two size and the texture
+ * coordinates are scaled by the texture matrix around each draw that uses it. Repeat wrapping does not work for these.
+ */
+#define FB_MAX 64
+#define TX_MAX 16384
+#define UNITS 2
+#define GLT_TEXTURE_2D 0x0DE1
+typedef void (WINAPI *P_V)(void); typedef void (WINAPI *P_U)(GLenum); typedef void (WINAPI *P_UU)(GLenum, unsigned);
+typedef void (WINAPI *P_IV)(GLenum, int *); typedef void (WINAPI *P_BV)(GLenum, GLubyte *); typedef void (WINAPI *P_FV)(GLenum, float *);
+typedef void (WINAPI *P_TI2)(GLenum, int, int, int, int, int, GLenum, GLenum, const void *);
+typedef void (WINAPI *P_TS2)(GLenum, int, int, int, int, int, GLenum, GLenum, const void *);
+typedef void (WINAPI *P_CTS)(GLenum, int, int, int, int, int, int, int);
+typedef void (WINAPI *P_TPI)(GLenum, GLenum, int); typedef void (WINAPI *P_GEN)(int, unsigned *);
+typedef void (WINAPI *P_DA)(GLenum, int, int); typedef void (WINAPI *P_DE)(GLenum, int, GLenum, const void *);
+typedef void (WINAPI *P_F2)(float, float); typedef void (WINAPI *P_F3)(float, float, float); typedef void (WINAPI *P_F4)(float, float, float, float);
+typedef void (WINAPI *P_LM)(const float *); typedef GLubyte (WINAPI *P_ISE)(GLenum);
+#define GL0(n) (REAL(P_V, OGL_##n)())
+#define GLU(n, a) (REAL(P_U, OGL_##n)(a))
+
+static struct { unsigned short w, h, pw, ph; } g_tx[TX_MAX];     /* by texture name: w != 0 = padded, w x h inside pw x ph */
+static struct { unsigned tex, depth; int used, valid, w, h; } g_fb[FB_MAX];       /* by name; 0 = the window */
+static unsigned g_cur_fb, g_unit, g_bound[8], g_rb_next = 1, g_aux; static int g_aux_w, g_aux_h, g_aux_pw, g_aux_ph;
+static int g_touched, g_restore, g_fbo = -1, g_npot = -1, g_win_keep, g_npot_any;
+
+static int has_ext(const char *list, const char *name)
+{
+    int n = lstrlenA(name); const char *p = list;
+    if (!p) return 0;
+    while (*p) { const char *q = p; int k = 0; while (*q && *q != ' ') q++; if (q - p == n) { while (k < n && p[k] == name[k]) k++; if (k == n) return 1; } p = *q ? q + 1 : q; }
+    return 0;
+}
+static const char *real_ext(void) { typedef const GLubyte *(WINAPI *T)(GLenum); return (const char *)REAL(T, OGL_glGetString)(GL_EXTENSIONS); }
+/* 1 = this program gets framebuffer objects from the layer: the driver has none, and the program is one that stops without
+ * them - Minecraft 1.13 / 1.14 (LWJGL 3) or a cocos2d-x game. Minecraft up to 1.12 (LWJGL 2) draws without and is faster so.
+ * GFXEX_FBO=1 / 0 in the environment: always / never; 2: also on a driver that has them (for tests) */
+static int fbo_mode(void)
+{
+    const char *e; char v[8] = ""; int force = -1;
+    if (g_fbo >= 0) return g_fbo;
+    e = real_ext(); if (!e) return 0;                            /* no context yet: ask again */
+    if (GetEnvironmentVariableA("GFXEX_FBO", v, sizeof v)) force = v[0] - '0';
+    g_win_keep = GetModuleHandleA("libcocos2d.dll") != NULL || force > 0;
+    g_npot = force == 2 || !has_ext(e, "GL_ARB_texture_non_power_of_two");
+    if (force != 2 && (has_ext(e, "GL_EXT_framebuffer_object") || has_ext(e, "GL_ARB_framebuffer_object"))) g_fbo = 0;
+    else g_fbo = force >= 0 ? force != 0 : GetModuleHandleA("lwjgl_opengl.dll") != NULL || GetModuleHandleA("libcocos2d.dll") != NULL;
+    if (!g_fbo) g_npot = 0;                                      /* other programs: nothing changes */
+    lprintf("framebuffer objects: %s%s\r\n", g_fbo ? "from this layer (drawn in the back buffer, then copied)" : "not provided", g_npot ? ", non-power-of-two textures padded" : "");
+    return g_fbo;
+}
+static int pot(int n) { int p = 1; while (p < n) p <<= 1; return p; }
+
+/* ---- coordinates of padded textures ---- */
+static int scale_unit(unsigned u) { unsigned t = u < 8 ? g_bound[u] : 0; return t && t < TX_MAX && g_tx[t].w; }
+static int g_scaled; static unsigned g_rb_bound; static float g_sm[UNITS][16]; static float *g_savem(unsigned u) { return g_sm[u]; }
+static HDC wglGetCurrentDC_(void) { typedef HDC (WINAPI *T)(void); return REAL(T, OGL_wglGetCurrentDC)(); }
+static P_U real_active(void) { static P_U f; typedef PROC (WINAPI *T)(LPCSTR); if (!f) f = (P_U)REAL(T, OGL_wglGetProcAddress)("glActiveTextureARB"); return f; }
+static void coords_push(void)
+{
+    unsigned u; int mode; float m[16];
+    if (!g_npot_any) return;
+    for (u = 0; u < UNITS; u++) if (scale_unit(u)) {
+        unsigned t = g_bound[u];
+        if (u != g_unit && real_active()) real_active()(0x84C0 + u);
+        REAL(P_IV, OGL_glGetIntegerv)(0x0BA0, &mode); GLU(glMatrixMode, 0x1702);
+        REAL(P_FV, OGL_glGetFloatv)(0x0BA8, g_savem(u));
+        {   float s = (float)g_tx[t].w / g_tx[t].pw, r = (float)g_tx[t].h / g_tx[t].ph, *o = g_savem(u); int i;      /* scale * the program's matrix */
+            for (i = 0; i < 16; i++) m[i] = o[i];
+            for (i = 0; i < 4; i++) { m[4 * i] *= s; m[4 * i + 1] *= r; }
+            REAL(P_LM, OGL_glLoadMatrixf)(m); }
+        GLU(glMatrixMode, mode); g_scaled |= 1 << u;
+        if (u != g_unit && real_active()) real_active()(0x84C0 + g_unit);
+    }
+}
+static void coords_pop(void)
+{
+    unsigned u; int mode;
+    if (!g_scaled) return;
+    for (u = 0; u < UNITS; u++) if (g_scaled & 1 << u) {
+        if (u != g_unit && real_active()) real_active()(0x84C0 + u);
+        REAL(P_IV, OGL_glGetIntegerv)(0x0BA0, &mode); GLU(glMatrixMode, 0x1702); REAL(P_LM, OGL_glLoadMatrixf)(g_savem(u)); GLU(glMatrixMode, mode);
+        if (u != g_unit && real_active()) real_active()(0x84C0 + g_unit);
+    }
+    g_scaled = 0;
+}
+
+/* ---- the back buffer as a framebuffer ---- */
+static void copy_to(unsigned tex, int w, int h)
+{
+    int old; REAL(P_IV, OGL_glGetIntegerv)(0x8069, &old);
+    REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, tex);
+    REAL(P_CTS, OGL_glCopyTexSubImage2D)(GLT_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+    REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, old);
+}
+/* draw w x h of texture tex (pw x ph) into the lower left corner of the back buffer, every state put back */
+static void draw_back(unsigned tex, int w, int h, int pw, int ph)
+{
+    float s = (float)w / pw, t = (float)h / ph; int mode;
+    REAL(P_U, OGL_glPushAttrib)(0x000FFFFF); REAL(P_IV, OGL_glGetIntegerv)(0x0BA0, &mode);
+    if (real_active()) { real_active()(0x84C1); GLU(glDisable, GLT_TEXTURE_2D); real_active()(0x84C0); }
+    GLU(glDisable, 0x0B71); GLU(glDisable, 0x0BE2); GLU(glDisable, 0x0BC0); GLU(glDisable, 0x0B50); GLU(glDisable, 0x0B60); GLU(glDisable, 0x0C11); GLU(glDisable, 0x0B44); GLU(glDisable, 0x0B90);
+    {   typedef void (WINAPI *T)(GLubyte, GLubyte, GLubyte, GLubyte); REAL(T, OGL_glColorMask)(1, 1, 1, 1); }
+    {   typedef void (WINAPI *T)(GLubyte); REAL(T, OGL_glDepthMask)(0); }
+    {   typedef void (WINAPI *T)(int, int, int, int); REAL(T, OGL_glViewport)(0, 0, w, h); }
+    {   typedef void (WINAPI *T)(GLenum, GLenum, int); REAL(T, OGL_glTexEnvi)(0x2300, 0x2200, 0x1E01); }
+    GLU(glEnable, GLT_TEXTURE_2D); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, tex);
+    GLU(glMatrixMode, 0x1702); GL0(glPushMatrix); GL0(glLoadIdentity); GLU(glMatrixMode, 0x1701); GL0(glPushMatrix); GL0(glLoadIdentity); GLU(glMatrixMode, 0x1700); GL0(glPushMatrix); GL0(glLoadIdentity);
+    GLU(glBegin, 7);
+    REAL(P_F2, OGL_glTexCoord2f)(0, 0); REAL(P_F2, OGL_glVertex2f)(-1, -1); REAL(P_F2, OGL_glTexCoord2f)(s, 0); REAL(P_F2, OGL_glVertex2f)(1, -1);
+    REAL(P_F2, OGL_glTexCoord2f)(s, t); REAL(P_F2, OGL_glVertex2f)(1, 1); REAL(P_F2, OGL_glTexCoord2f)(0, t); REAL(P_F2, OGL_glVertex2f)(-1, 1);
+    GL0(glEnd);
+    GL0(glPopMatrix); GLU(glMatrixMode, 0x1701); GL0(glPopMatrix); GLU(glMatrixMode, 0x1702); GL0(glPopMatrix); GLU(glMatrixMode, mode);
+    GL0(glPopAttrib);
+}
+static void fb_draws(int full_clear)            /* before anything that draws */
+{
+    if (g_fbo <= 0) return;
+    if (g_restore) {
+        g_restore = 0;
+        if (!full_clear) {
+            if (g_cur_fb) { unsigned t = g_fb[g_cur_fb].tex; int pw = g_fb[g_cur_fb].w, ph = g_fb[g_cur_fb].h; if (t < TX_MAX && g_tx[t].w) { pw = g_tx[t].pw; ph = g_tx[t].ph; } draw_back(t, g_fb[g_cur_fb].w, g_fb[g_cur_fb].h, pw, ph); }
+            else draw_back(g_aux, g_aux_w, g_aux_h, g_aux_pw, g_aux_ph);
+        }
+    }
+    g_touched = 1;
+}
+static void fb_store(void)                      /* the back buffer holds g_cur_fb's picture: keep it */
+{
+    if (!g_touched) return;
+    g_touched = 0;
+    if (g_cur_fb) { if (g_fb[g_cur_fb].tex) { copy_to(g_fb[g_cur_fb].tex, g_fb[g_cur_fb].w, g_fb[g_cur_fb].h); g_fb[g_cur_fb].valid = 1; } }
+    else if (g_win_keep) {
+        RECT r; HWND w = WindowFromDC(wglGetCurrentDC_()); int cw, ch, old;
+        if (!w || !GetClientRect(w, &r) || r.right <= 0 || r.bottom <= 0) return;
+        cw = r.right; ch = r.bottom;
+        if (!g_aux || cw != g_aux_w || ch != g_aux_h) {
+            if (!g_aux) REAL(P_GEN, OGL_glGenTextures)(1, &g_aux);
+            g_aux_w = cw; g_aux_h = ch; g_aux_pw = pot(cw); g_aux_ph = pot(ch);
+            REAL(P_IV, OGL_glGetIntegerv)(0x8069, &old); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, g_aux);
+            REAL(P_TPI, OGL_glTexParameteri)(GLT_TEXTURE_2D, 0x2801, 0x2600); REAL(P_TPI, OGL_glTexParameteri)(GLT_TEXTURE_2D, 0x2800, 0x2600);
+            REAL(P_TI2, OGL_glTexImage2D)(GLT_TEXTURE_2D, 0, 0x8058, g_aux_pw, g_aux_ph, 0, 0x1908, 0x1401, NULL); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, old);
+        }
+        copy_to(g_aux, cw, ch); g_fb[0].valid = 1;
+    }
+}
+
+/* ---- the entry points ---- */
+static void WINAPI x_glGenFramebuffers(int n, unsigned *ids) { int i, k; for (i = 0; i < n; i++) { ids[i] = 0; for (k = 1; k < FB_MAX; k++) if (!g_fb[k].used) { ZeroMemory(&g_fb[k], sizeof g_fb[k]); g_fb[k].used = 1; ids[i] = k; break; } if (!ids[i]) lputs("glGenFramebuffers: no more names\r\n"); } }
+static void WINAPI x_glBindFramebuffer(GLenum tgt, unsigned id)
+{
+    static LONG n; (void)tgt;
+    if (id >= FB_MAX || id == g_cur_fb) return;
+    if (InterlockedIncrement(&n) <= 12) lprintf("glBindFramebuffer %u (was %u%s)\r\n", id, g_cur_fb, g_touched ? ", drawn" : "");
+    if (g_restore) g_restore = 0;                                /* left without drawing: what was kept stays right */
+    fb_store();
+    g_cur_fb = id; if (id) g_fb[id].used = 1;
+    g_restore = g_fb[id].valid && (id || g_win_keep);
+}
+static void WINAPI x_glDeleteFramebuffers(int n, const unsigned *ids) { int i; for (i = 0; i < n; i++) if (ids[i] && ids[i] < FB_MAX) { if (ids[i] == g_cur_fb) { g_touched = 0; x_glBindFramebuffer(0, 0); } g_fb[ids[i]].used = 0; g_fb[ids[i]].valid = 0; } }
+static GLubyte WINAPI x_glIsFramebuffer(unsigned id) { return id && id < FB_MAX && g_fb[id].used; }
+static GLenum WINAPI x_glCheckFramebufferStatus(GLenum tgt)
+{
+    RECT r; HWND w = WindowFromDC(wglGetCurrentDC_()); int f = g_cur_fb; (void)tgt;
+    if (!f) return 0x8CD5;
+    if (!g_fb[f].tex) return 0x8CD7;
+    if (w && GetClientRect(w, &r) && (g_fb[f].w > r.right || g_fb[f].h > r.bottom)) { lprintf("framebuffer %d: %dx%d is larger than the window (%ldx%ld)\r\n", f, g_fb[f].w, g_fb[f].h, r.right, r.bottom); return 0x8CDD; }
+    return 0x8CD5;
+}
+static void WINAPI x_glFramebufferTexture2D(GLenum tgt, GLenum att, GLenum tt, unsigned tex, int level)
+{
+    int f = g_cur_fb, old, w = 0, h = 0; typedef void (WINAPI *T)(GLenum, int, GLenum, int *); (void)tgt; (void)tt;
+    if (!f || att != 0x8CE0 || level) { lprintf("glFramebufferTexture2D: attachment %04x level %d not kept\r\n", att, level); return; }
+    fb_store(); g_fb[f].tex = tex; g_fb[f].valid = 0; g_restore = 0;
+    if (!tex) return;
+    if (tex < TX_MAX && g_tx[tex].w) { w = g_tx[tex].w; h = g_tx[tex].h; }
+    else { REAL(P_IV, OGL_glGetIntegerv)(0x8069, &old); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, tex); REAL(T, OGL_glGetTexLevelParameteriv)(GLT_TEXTURE_2D, 0, 0x1000, &w); REAL(T, OGL_glGetTexLevelParameteriv)(GLT_TEXTURE_2D, 0, 0x1001, &h); REAL(P_UU, OGL_glBindTexture)(GLT_TEXTURE_2D, old); }
+    g_fb[f].w = w; g_fb[f].h = h; lprintf("framebuffer %d: texture %u, %dx%d\r\n", f, tex, w, h);
+}
+static void WINAPI x_glFramebufferTexture1D(GLenum a, GLenum b, GLenum c, unsigned d, int e) { (void)a; (void)b; (void)c; (void)d; (void)e; lputs("glFramebufferTexture1D: not supported\r\n"); }
+static void WINAPI x_glFramebufferTexture3D(GLenum a, GLenum b, GLenum c, unsigned d, int e, int f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; lputs("glFramebufferTexture3D: not supported\r\n"); }
+static void WINAPI x_glFramebufferRenderbuffer(GLenum tgt, GLenum att, GLenum rt, unsigned rb) { (void)tgt; (void)att; (void)rt; if (g_cur_fb) g_fb[g_cur_fb].depth = rb; }      /* the window's depth and stencil serve */
+static void WINAPI x_glGenRenderbuffers(int n, unsigned *ids) { int i; for (i = 0; i < n; i++) ids[i] = g_rb_next++; }
+static void WINAPI x_glDeleteRenderbuffers(int n, const unsigned *ids) { (void)n; (void)ids; }
+static void WINAPI x_glBindRenderbuffer(GLenum t, unsigned id) { (void)t; g_rb_bound = id; }
+static GLubyte WINAPI x_glIsRenderbuffer(unsigned id) { return id && id < g_rb_next; }
+static void WINAPI x_glRenderbufferStorage(GLenum t, GLenum f, int w, int h) { (void)t; (void)f; (void)w; (void)h; }
+static void WINAPI x_glGetRenderbufferParameteriv(GLenum t, GLenum p, int *v) { (void)t; (void)p; *v = 0; }
+static void WINAPI x_glGetFramebufferAttachmentParameteriv(GLenum t, GLenum a, GLenum p, int *v)
+{
+    int f = g_cur_fb; (void)t; *v = 0;
+    if (p == 0x8CD0) *v = !f ? 0 : a == 0x8CE0 ? (g_fb[f].tex ? 0x1702 : 0) : g_fb[f].depth ? 0x8D41 : 0; else if (p == 0x8CD1 && f) *v = a == 0x8CE0 ? g_fb[f].tex : g_fb[f].depth;
+}
+static void WINAPI x_glGenerateMipmap(GLenum tgt)       /* SGIS_generate_mipmap makes them when level 0 is written: write it again */
+{
+    int t = 0; static LONG n;
+    REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t);
+    if (t > 0 && t < TX_MAX && g_tx[t].w) { REAL(P_TPI, OGL_glTexParameteri)(tgt, 0x2801, 0x2601); return; }          /* padded: no mipmaps, linear */
+    REAL(P_TPI, OGL_glTexParameteri)(tgt, 0x8191, 1);
+    {   typedef void (WINAPI *TL)(GLenum, int, GLenum, int *); typedef void (WINAPI *TG)(GLenum, int, GLenum, GLenum, void *); int w = 0, h = 0; void *b;
+        REAL(TL, OGL_glGetTexLevelParameteriv)(tgt, 0, 0x1000, &w); REAL(TL, OGL_glGetTexLevelParameteriv)(tgt, 0, 0x1001, &h);
+        if (w > 0 && h > 0 && (b = HeapAlloc(GetProcessHeap(), 0, w * h * 4)) != NULL) { REAL(TG, OGL_glGetTexImage)(tgt, 0, 0x1908, 0x1401, b); REAL(P_TS2, OGL_glTexSubImage2D)(tgt, 0, 0, 0, w, h, 0x1908, 0x1401, b); HeapFree(GetProcessHeap(), 0, b); } }
+    REAL(P_TPI, OGL_glTexParameteri)(tgt, 0x8191, 0);
+    if (InterlockedIncrement(&n) <= 4) lprintf("glGenerateMipmap: texture %d\r\n", t);
+}
+static void WINAPI x_glActiveTexture(GLenum u) { g_unit = u - 0x84C0; if (real_active()) real_active()(u); }
+
+/* ---- wrapped OpenGL 1.1 calls ---- */
+void WINAPI glBindTexture(GLenum tgt, unsigned id) { if (tgt == GLT_TEXTURE_2D && g_unit < 8) g_bound[g_unit] = id; REAL(P_UU, OGL_glBindTexture)(tgt, id); }
+void WINAPI glTexImage2D(GLenum tgt, int lvl, int ifmt, int w, int h, int border, GLenum fmt, GLenum type, const void *px)
+{
+    if (fbo_mode() && g_npot && tgt == GLT_TEXTURE_2D && w > 0 && h > 0) {
+        int t = 0; REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t);
+        if (t > 0 && t < TX_MAX) {
+            if (lvl == 0) {
+                int pw = pot(w), ph = pot(h);
+                if (pw == w && ph == h) g_tx[t].w = 0;
+                else {
+                    static LONG n; GLenum f = fmt;
+                    REAL(P_TI2, OGL_glTexImage2D)(tgt, 0, ifmt, pw, ph, 0, f, type, NULL);
+                    if (px) REAL(P_TS2, OGL_glTexSubImage2D)(tgt, 0, 0, 0, w, h, fmt, type, px);
+                    g_tx[t].w = w; g_tx[t].h = h; g_tx[t].pw = pw; g_tx[t].ph = ph; g_npot_any = 1;
+                    if (InterlockedIncrement(&n) <= 40) lprintf("texture %d: %dx%d made as %dx%d\r\n", t, w, h, pw, ph);
+                    return;
+                }
+            } else if (g_tx[t].w) return;                       /* a padded texture has level 0 only */
+        }
+    }
+    REAL(P_TI2, OGL_glTexImage2D)(tgt, lvl, ifmt, w, h, border, fmt, type, px);
+}
+void WINAPI glDrawArrays(GLenum m, int first, int n) { if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(P_DA, OGL_glDrawArrays)(m, first, n); if (g_scaled) coords_pop(); }
+void WINAPI glDrawElements(GLenum m, int n, GLenum t, const void *i) { if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(P_DE, OGL_glDrawElements)(m, n, t, i); if (g_scaled) coords_pop(); }
+void WINAPI glCallList(unsigned l) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glCallList, l); if (g_scaled) coords_pop(); }
+void WINAPI glCallLists(int n, GLenum t, const void *l) { typedef void (WINAPI *T)(int, GLenum, const void *); if (g_fbo > 0) { fb_draws(0); coords_push(); } REAL(T, OGL_glCallLists)(n, t, l); if (g_scaled) coords_pop(); }
+void WINAPI glBegin(GLenum m) { if (g_fbo > 0) { fb_draws(0); coords_push(); } GLU(glBegin, m); }
+void WINAPI glEnd(void) { GL0(glEnd); if (g_scaled) coords_pop(); }
+static void fbo_clear(GLenum mask)
+{
+    GLubyte cm[4] = { 1, 1, 1, 1 }; int full = 0;
+    if (g_fbo <= 0) return;
+    if (g_restore && (mask & 0x4000) && !REAL(P_ISE, OGL_glIsEnabled)(0x0C11)) { REAL(P_BV, OGL_glGetBooleanv)(0x0C23, cm); full = cm[0] && cm[1] && cm[2] && cm[3]; }
+    fb_draws(full);
+}
+/* names wglGetProcAddress answers from here */
+static const struct { const char *n; void *f; } FBO_FN[] = {
+#define X(n) { #n, (void *)x_##n }, { #n "EXT", (void *)x_##n }
+    X(glGenFramebuffers), X(glBindFramebuffer), X(glDeleteFramebuffers), X(glIsFramebuffer), X(glCheckFramebufferStatus), X(glFramebufferTexture1D), X(glFramebufferTexture2D), X(glFramebufferTexture3D),
+    X(glFramebufferRenderbuffer), X(glGenRenderbuffers), X(glDeleteRenderbuffers), X(glBindRenderbuffer), X(glIsRenderbuffer), X(glRenderbufferStorage), X(glGetRenderbufferParameteriv),
+    X(glGetFramebufferAttachmentParameteriv), X(glGenerateMipmap),
+#undef X
+    { "glActiveTexture", (void *)x_glActiveTexture }, { "glActiveTextureARB", (void *)x_glActiveTexture },
+    { "glBindTexture", (void *)glBindTexture }, { "glTexImage2D", (void *)glTexImage2D }, { "glDrawArrays", (void *)glDrawArrays }, { "glDrawElements", (void *)glDrawElements },
+    { "glCallList", (void *)glCallList }, { "glCallLists", (void *)glCallLists }, { "glBegin", (void *)glBegin }, { "glEnd", (void *)glEnd },
+};
+static void *fbo_proc(const char *name) { int i; if ((ULONG_PTR)name <= 0xFFFF || !fbo_mode()) return NULL; for (i = 0; i < (int)(sizeof FBO_FN / sizeof FBO_FN[0]); i++) if (!lstrcmpA(FBO_FN[i].n, name)) return FBO_FN[i].f; return NULL; }

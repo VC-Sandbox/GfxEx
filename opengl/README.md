@@ -57,4 +57,14 @@ Same PC, 1.12.2 at the lightest settings: menu 13-16 fps, world loads in 20 s in
 world (limit 30). The layer still logs, and tests itself once when it sees three clears of over 100 ms in a row.
 Limits: `glGetTexParameter` reports the driver's values, `MIN_LOD` above 0 is not honoured, 2D textures only.
 
+## Framebuffer objects and non-power-of-two textures (2026-12-22, `ogl_fbo.c`)
+
+Minecraft 1.13 and 1.14 stop on this driver with "The driver does not appear to support framebuffer objects". The layer adds
+`GL_EXT_framebuffer_object`: the program draws into the window's back buffer, and when it leaves the framebuffer the
+picture is copied into its texture on the card. The window's sizes are not powers of two, which the driver refuses for
+textures, so such textures are made in the next power-of-two size and their coordinates scaled by the texture matrix.
+Only programs that stop without framebuffer objects get this (LWJGL 3 or cocos2d-x; `GFXEX_FBO=1` / `0` forces it on or
+off). Limits: no framebuffer larger than the window, one colour texture, depth is lost when changing framebuffers.
+`tools/fbotest.c` checks 54 results; under Wine all are right with the layer (`GFXEX_FBO=2`) and with the driver's own.
+
 Tools: `glpfspeed.c` (clear / quad / swap time of every pixel format), `glstress.c` (long GPU load), `glmaxlvl.c`.

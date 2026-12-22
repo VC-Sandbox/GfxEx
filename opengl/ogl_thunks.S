@@ -138,30 +138,6 @@ _glArrayElement:
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
-    .globl _glBegin
-    .def _glBegin; .scl 2; .type 32; .endef
-    .align 4
-_glBegin:
-    movl _ogl_slot+44, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $11
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glBindTexture
-    .def _glBindTexture; .scl 2; .type 32; .endef
-    .align 4
-_glBindTexture:
-    movl _ogl_slot+48, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $12
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
     .globl _glBitmap
     .def _glBitmap; .scl 2; .type 32; .endef
     .align 4
@@ -183,30 +159,6 @@ _glBlendFunc:
     jz 1f
     jmp *%eax
 1:  pushl $14
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glCallList
-    .def _glCallList; .scl 2; .type 32; .endef
-    .align 4
-_glCallList:
-    movl _ogl_slot+60, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $15
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glCallLists
-    .def _glCallLists; .scl 2; .type 32; .endef
-    .align 4
-_glCallLists:
-    movl _ogl_slot+64, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $16
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
@@ -858,18 +810,6 @@ _glDisableClientState:
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
-    .globl _glDrawArrays
-    .def _glDrawArrays; .scl 2; .type 32; .endef
-    .align 4
-_glDrawArrays:
-    movl _ogl_slot+292, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $73
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
     .globl _glDrawBuffer
     .def _glDrawBuffer; .scl 2; .type 32; .endef
     .align 4
@@ -879,18 +819,6 @@ _glDrawBuffer:
     jz 1f
     jmp *%eax
 1:  pushl $74
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glDrawElements
-    .def _glDrawElements; .scl 2; .type 32; .endef
-    .align 4
-_glDrawElements:
-    movl _ogl_slot+300, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $75
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
@@ -963,18 +891,6 @@ _glEnableClientState:
     jz 1f
     jmp *%eax
 1:  pushl $81
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glEnd
-    .def _glEnd; .scl 2; .type 32; .endef
-    .align 4
-_glEnd:
-    movl _ogl_slot+328, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $82
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax
@@ -3675,18 +3591,6 @@ _glTexImage1D:
     jz 1f
     jmp *%eax
 1:  pushl $308
-    call _ogl_resolve
-    addl $4, %esp
-    jmp *%eax
-    .globl _glTexImage2D
-    .def _glTexImage2D; .scl 2; .type 32; .endef
-    .align 4
-_glTexImage2D:
-    movl _ogl_slot+1236, %eax
-    testl %eax, %eax
-    jz 1f
-    jmp *%eax
-1:  pushl $309
     call _ogl_resolve
     addl $4, %esp
     jmp *%eax

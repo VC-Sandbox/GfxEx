@@ -18,6 +18,7 @@ WRAPPED = {
     "glGetString", "wglGetProcAddress", "wglCreateContext", "wglCreateLayerContext", "wglMakeCurrent",
     "wglDeleteContext", "wglChoosePixelFormat", "wglSetPixelFormat", "wglDescribePixelFormat", "wglShareLists",
     "glClear", "glTexParameteri", "glTexParameterf", "glTexParameteriv", "glTexParameterfv", "glDeleteTextures",
+    "glBindTexture", "glTexImage2D", "glDrawArrays", "glDrawElements", "glCallList", "glCallLists", "glBegin", "glEnd",
 }
 
 
