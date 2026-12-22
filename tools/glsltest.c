@@ -1,6 +1,6 @@
 /* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
 /*
- * glsltest <opengl layer dll> [out.txt] [seconds] - the GLSL programs of cocos2d-x 2.x games through the layer (ogl_glsl.c), the way the engine
+ * glsltest <opengl layer dll> [out.txt] [seconds [width height [sprite size [bits per pixel: full-screen mode]]]] - the GLSL programs of cocos2d-x 2.x games through the layer (ogl_glsl.c), the way the engine
  * uses them (attributes 0..2, a matrix uniform, buffers): each result read back. With [seconds]: speed, a level-like load.
  * GFXEX_GL20=1, or 2 on a driver that has GLSL itself; 0 there: the driver's own GLSL, to check the expectations.
  * -DREAL_SHADERS=\"file\" compiles in the engine's original sources instead of the equivalents below.
@@ -61,8 +61,10 @@ static U tex(int w, int h, int alpha)
 }
 int main(int c, char **v)
 {
-    PIXELFORMATDESCRIPTOR d; HWND w; HDC dc; HGLRC rc; int k, i, sec = c > 3 ? atoi(v[3]) : 0, sw = sec ? GetSystemMetrics(0) : W, sh = sec ? GetSystemMetrics(1) : H; U t1, t2, tn, vb[2]; const char *vs;
+    PIXELFORMATDESCRIPTOR d; HWND w; HDC dc; HGLRC rc; int k, i, sec = c > 3 ? atoi(v[3]) : 0, sw = sec ? GetSystemMetrics(0) : W, sh = sec ? GetSystemMetrics(1) : H, sz = 60; U t1, t2, tn, vb[2]; const char *vs;
     HGLRC(WINAPI *cc)(HDC); BOOL(WINAPI *mc)(HDC, HGLRC); int(WINAPI *cp)(HDC, const PIXELFORMATDESCRIPTOR *); BOOL(WINAPI *sp)(HDC, int, const PIXELFORMATDESCRIPTOR *);
+    if (sec && c > 5) { sw = atoi(v[4]); sh = atoi(v[5]); } if (sec && c > 6) sz = atoi(v[6]);
+    if (sec && c > 7) { DEVMODEA dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm; dm.dmPelsWidth = sw; dm.dmPelsHeight = sh; dm.dmBitsPerPel = atoi(v[7]); dm.dmFields = 0x40000 | 0x80000 | 0x100000; if (ChangeDisplaySettingsA(&dm, 4)) sz = 1; }      /* a real full-screen mode; Windows restores the desktop's at the end */
     o = fopen(c > 2 ? v[2] : "glsltest.txt", "w"); m = LoadLibraryA(c > 1 ? v[1] : "gfxogl.dll"); if (!o || !m) return 2;
     gpa = (void *)GetProcAddress(m, "wglGetProcAddress"); cc = (void *)GetProcAddress(m, "wglCreateContext"); mc = (void *)GetProcAddress(m, "wglMakeCurrent"); cp = (void *)GetProcAddress(m, "wglChoosePixelFormat"); sp = (void *)GetProcAddress(m, "wglSetPixelFormat");
     w = CreateWindowA("STATIC", "glsltest", WS_POPUP | WS_VISIBLE, 0, 0, sw, sh, 0, 0, 0, 0); dc = GetDC(w); memset(&d, 0, sizeof d); d.nSize = sizeof d; d.nVersion = 1; d.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER; d.cColorBits = 32; d.cAlphaBits = 8; d.cDepthBits = 24; d.cStencilBits = 8;
@@ -99,11 +101,11 @@ int main(int c, char **v)
         glEnable(0x0BE2); glBlendFunc(1, 0x0303); glBindTexture(0x0DE1, t1); glBindBuffer(0x8893, vb[1]); glBufferData(0x8893, sizeof ix, ix, 0x88E4); glBindBuffer(0x8893, 0);
         for (L = 1; L <= 4; L++) { LARGE_INTEGER f, a, b; int fr = 0, sprites = 500 * L; MSG g; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
             do { int j; VT bg[4]; use(2, (float)sw, (float)sh); glClear(0x4000); for (j = 0; j < 2; j++) { quadv(bg, 0, 0, (float)sw, (float)sh, 0, 0, 1, 1, 0x8080FF80); arrays((const char *)bg); glDrawArrays(5, 0, 4); }
-                for (n = 0; n < sprites; n++) { float x = (float)((n * 97 + fr * 7) % sw), y = (float)((n * 53) % sh); quadv(q + 4 * n, x, y, x + 60, y + 60, 0, 0, 1, 1, 0xFFFFFF80); }
+                for (n = 0; n < sprites; n++) { float x = (float)((n * 97 + fr * 7) % sw), y = (float)((n * 53) % sh); quadv(q + 4 * n, x, y, x + sz, y + sz, 0, 0, 1, 1, 0xFFFFFF80); }
                 glBindBuffer(0x8892, vb[0]); glBufferData(0x8892, sprites * 4 * sizeof(VT), q, 0x88E8); arrays(NULL); glBindBuffer(0x8893, vb[1]); for (j = 0; j < 10 * L; j++) glDrawElements(4, 50 * 6, 0x1403, (const void *)(ULONG_PTR)(j * 50 * 6 * 2)); glBindBuffer(0x8893, 0); glBindBuffer(0x8892, 0);
                 SwapBuffers(dc); fr++; while (PeekMessageA(&g, 0, 0, 0, PM_REMOVE)) DispatchMessageA(&g); QueryPerformanceCounter(&b);
             } while ((double)(b.QuadPart - a.QuadPart) / f.QuadPart < sec);
-            glFinish(); QueryPerformanceCounter(&b); fprintf(o, "%dx%d, 2 backgrounds + %d sprites of 60x60: %.1f frames per second\n", sw, sh, sprites, fr / ((double)(b.QuadPart - a.QuadPart) / f.QuadPart)); fflush(o); }
+            glFinish(); QueryPerformanceCounter(&b); fprintf(o, "%dx%d, 2 backgrounds + %d sprites of %dx%d: %.1f frames per second\n", sw, sh, sprites, sz, sz, fr / ((double)(b.QuadPart - a.QuadPart) / f.QuadPart)); fflush(o); }
     }
-    fprintf(o, "done, %d of %d failed\n", fails, checks); fclose(o); return fails;
+    fprintf(o, "done, %d of %d failed\n", fails, checks); fclose(o); if (sec && c > 7) ChangeDisplaySettingsA(NULL, 0); return fails;
 }
