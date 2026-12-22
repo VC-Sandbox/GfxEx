@@ -75,5 +75,7 @@ differ) and hands its attributes, matrix, colour and alpha limit to the fixed fu
 shader is drawn as colour x texture and logged. Active only when `libcocos2d.dll` is loaded and the driver has no GLSL
 (`GFXEX_GL20=1` / `0` forces it). `tools/glsltest.c` checks 355 results (three times: each time in a new context), with its own and with the engine's original
 sources: all right under Wine, the same as the driver's own GLSL. Not yet tried with a game or on the real card.
+ATI's Windows 98 driver sometimes loses the first draw from a buffer object in a process (also without this layer), so one
+failed "vbo" or "buffers" check in the first context is the driver, not the layer.
 
 Tools: `glpfspeed.c` (clear / quad / swap time of every pixel format), `glstress.c` (long GPU load), `glmaxlvl.c`.
