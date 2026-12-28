@@ -135,7 +135,7 @@ static int stmt(LEX *x)
     while (qualifier(x)) lx(x);
     if (x->k == 1 && typ(x->w, &tn, &tc)) {
         const char *p = x->p; while (*p == ' ') p++;
-        if (*p != '(') { int v; lx(x); v = vnew(c, x->w, tn, tc, 0, 1); lx(x); s = -1; if (x->k == '=') { int l = nn(x, N_VAR, -1, -1); c->nd[l].x = v; lx(x); s = nn(x, N_SET, l, ex(x, 0)); } if (x->k != ';') c->bad = 12; lx(x); return s; }
+        if (*p != '(') { int v; lx(x); v = vnew(c, x->w, tn, tc, 0, 1); lx(x); s = -1; if (x->k == '=') { int l = nn(x, N_VAR, -1, -1); char q = c->v[v].n[0]; c->nd[l].x = v; c->v[v].n[0] = 0; lx(x); s = nn(x, N_SET, l, ex(x, 0)); c->v[v].n[0] = q; }   /* "vec2 a = a;": the older a */ if (x->k != ';') c->bad = 12; lx(x); return s; }
     }
     s = ex(x, 0); if (x->k != ';') c->bad = 13; lx(x); return s;
 }
