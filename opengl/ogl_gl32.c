@@ -754,14 +754,17 @@ static void aside(int w, int h)                             /* keep the window's
     if (wpot(w) > x_sv.pw || wpot(h) > x_sv.ph) { if (wpot(w) > x_sv.pw) x_sv.pw = wpot(w); if (wpot(h) > x_sv.ph) x_sv.ph = wpot(h); REAL(X_TI, OGL_glTexImage2D)(0x0DE1, 0, 0x8058, x_sv.pw, x_sv.ph, 0, 0x1908, 0x1401, NULL); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2801, 0x2600); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2800, 0x2600); }
     { DWORD t0 = GetTickCount(); REAL(X_CT, OGL_glCopyTexSubImage2D)(0x0DE1, 0, 0, 0, 0, 0, w, h); slow("put aside", t0, w, h); } x_sv.w = w; x_sv.h = h;
 }
-/* ATI's Windows 98 driver answers the first swap after a change of the window's size with "failed", and ANGLE (which swaps through
- * GDI, not through this layer) then gives the context up. So that swap is made here: before a new picture, and again right before ANGLE's own. */
+/* When another process owns the window and changes its size, ATI's Windows 98 driver answers the next swap with "failed" (ANGLE, which swaps
+ * through GDI and not through this layer, then gives the context up), and it keeps the old height for the viewport, even if the same viewport
+ * is set again. Letting the context go and taking it back cures both (tools/rszt.c). Before a new picture, and once more before ANGLE's swap. */
 static void sized(void)
 {
-    typedef HDC (WINAPI *T_DC)(void); static struct { HWND w; LONG x, y; } W[8]; static int nx; static LONG nl; int i; HDC dc = REAL(T_DC, OGL_wglGetCurrentDC)(); RECT q; HWND w = WindowFromDC(dc);
+    typedef HDC (WINAPI *T_DC)(void); typedef HGLRC (WINAPI *T_RC)(void); typedef BOOL (WINAPI *T_MC)(HDC, HGLRC); static struct { HWND w; LONG x, y; } W[8]; static int nx; static LONG nl; int i; HDC dc = REAL(T_DC, OGL_wglGetCurrentDC)(); RECT q; HWND w = WindowFromDC(dc);
     if (!w || !GetClientRect(w, &q)) return;
     for (i = 0; i < 8 && W[i].w != w; i++) ;
-    if (i < 8 && (W[i].x != q.right || W[i].y != q.bottom)) { BOOL k = REAL(BOOL (WINAPI *)(HDC), OGL_wglSwapBuffers)(dc); if (InterlockedIncrement(&nl) <= 60) lprintf("gl32: window %08lx now %ldx%ld, swap of our own: %d\r\n", (DWORD)(ULONG_PTR)w, q.right, q.bottom, k); }
+    if (i < 8 && (W[i].x != q.right || W[i].y != q.bottom)) { HGLRC rc = REAL(T_RC, OGL_wglGetCurrentContext)(); T_MC m = REAL(T_MC, OGL_wglMakeCurrent); BOOL k; m(NULL, NULL); k = m(dc, rc);
+        if (InterlockedIncrement(&nl) <= 60) lprintf("gl32: window %08lx now %ldx%ld, context taken again: %d%s\r\n", (DWORD)(ULONG_PTR)w, q.right, q.bottom, k, x_windrawn ? " (in the middle of a picture)" : "");
+        if (x_windrawn) InvalidateRect(w, NULL, FALSE); }  /* this picture was drawn with the old height: ask the program for another */
     if (i == 8) { i = nx++ & 7; W[i].w = w; }
     W[i].x = q.right; W[i].y = q.bottom;
 }
