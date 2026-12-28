@@ -428,9 +428,9 @@ static int WINAPI y_glGetUniformLocation(unsigned n, const char *a)
 }
 static void uset(int loc, int per, int cnt, const float *f, const int *iv)
 {
-    GPR *p = gpr(x_prog); int s, k, i = loc & 255, el = loc >> 8; if (loc < 0 || !p || i >= p->nun) return;
-    for (s = 0; s < 2; s++) { CODE *c = s ? p->f : p->v; int x = p->un[2 * i + s]; VAR *v; if (x < 0) continue; v = &c->v[x]; for (k = 0; k < per * cnt && el * v->cn + k < v->cn * v->cnt; k++) c->st[v->at + el * v->cn + k] = f ? f[k] : (float)iv[k]; }
-    p->serial = ++x_serial;
+    GPR *p = gpr(x_prog); int s, k, i = loc & 255, el = loc >> 8, ch = 0; if (loc < 0 || !p || i >= p->nun) return;
+    for (s = 0; s < 2; s++) { CODE *c = s ? p->f : p->v; int x = p->un[2 * i + s]; VAR *v; if (x < 0) continue; v = &c->v[x]; for (k = 0; k < per * cnt && el * v->cn + k < v->cn * v->cnt; k++) { float q = f ? f[k] : (float)iv[k], *d = &c->st[v->at + el * v->cn + k]; if (*d != q) { *d = q; ch = 1; } } }
+    if (ch) p->serial = ++x_serial;
 }
 #define UF(N) static void WINAPI y_glUniform##N##fv(int l, int c, const float *v) { uset(l, N, c, v, NULL); } static void WINAPI y_glUniform##N##iv(int l, int c, const int *v) { uset(l, N, c, NULL, v); }
 UF(1) UF(2) UF(3) UF(4)
@@ -564,7 +564,7 @@ static void draw(int nv, int ni)                            /* x_v[0..nv-1] stil
             if (p->rrect) { const float *r = p->f->st + p->f->v[p->u_rect].at, *fl = p->f->st + p->f->v[p->u_flip].at; float sy = (r[1] + r[3]) / 2; cx = (r[0] + r[2]) / 2; if (fl[1] != 0) cy = (sy - fl[0]) / fl[1]; }
         }
         if (video) {
-            if (x_yuv.prog != x_prog || x_yuv.serial != p->serial || p->cov) {
+            if (x_yuv.prog != x_prog || x_yuv.serial != p->serial) {
                 texels(&e, .5f, .5f, .5f, 1); fsrun(p, p->cov ? cva : x_v[lo].va, p->cov ? cx : 0, p->cov ? cy : 0, &e, x_yuv.b);
                 for (k = 0; k < 3; k++) { texels(&e, .5f, .5f, .5f, 1); e.tv[un[k]][0] = .6f; fsrun(p, p->cov ? cva : x_v[lo].va, p->cov ? cx : 0, p->cov ? cy : 0, &e, o); for (i = 0; i < 4; i++) x_yuv.A[k][i] = (o[i] - x_yuv.b[i]) * 10; }
                 x_yuv.prog = x_prog; x_yuv.serial = p->serial;
@@ -651,6 +651,7 @@ static void WINAPI y_glFramebufferRenderbuffer(GLenum t, GLenum a, GLenum rt, un
 static GLenum WINAPI y_glCheckFramebufferStatus(GLenum t) { (void)t; return 0x8CD5; }
 static void WINAPI y_glGenNames(int n, unsigned *o) { static unsigned k = 1; while (n--) *o++ = k++; }
 static void WINAPI y_glVoid2(unsigned a, unsigned b) { (void)a; (void)b; }
+static void WINAPI y_glVoid0(void) { }
 static void WINAPI y_glVoid1(unsigned a) { (void)a; } static void WINAPI y_glVoid3(unsigned a, unsigned b, unsigned c) { (void)a; (void)b; (void)c; } static void WINAPI y_glVoid4(unsigned a, unsigned b, unsigned c, unsigned d) { (void)a; (void)b; (void)c; (void)d; } static void WINAPI y_glVoid5(unsigned a, unsigned b, unsigned c, unsigned d, unsigned e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
 static void WINAPI y_glViewport(int x, int y, int w, int h) { x_vp[0] = x; x_vp[1] = y; x_vp[2] = w; x_vp[3] = h; REAL(T_4I, OGL_glViewport)(x, y, w, h); }
 static void WINAPI y_glClear(GLenum m) { once(); fb_begin(!REAL(T_IS, OGL_glIsEnabled)(0x0C11)); REAL(T_E, OGL_glClear)(m & 0x4500); }
@@ -666,7 +667,7 @@ static void WINAPI y_glWaitSync(void *s, unsigned f, unsigned __int64 t) { (void
 static void WINAPI y_glGetSynciv(void *s, GLenum p, int n, int *l, int *v) { (void)s; if (n > 0 && v) *v = p == 0x9114 ? 0x9119 : p == 0x9112 ? 0x9116 : 0; if (l) *l = 1; }
 static BYTE WINAPI y_glIsSync(void *s) { return s != NULL; }
 static void WINAPI y_glGetQueryObjectuiv(unsigned q, GLenum p, unsigned *v) { (void)q; *v = p == 0x8867; } static void WINAPI y_glGetQueryiv(GLenum t, GLenum p, int *v) { (void)t; (void)p; *v = 0; }
-static const char *const XEXT[] = { "GL_ARB_vertex_buffer_object", "GL_EXT_framebuffer_object", "GL_EXT_bgra" };
+static const char *const XEXT[] = { "GL_ARB_vertex_buffer_object", "GL_EXT_framebuffer_object", "GL_EXT_bgra", "GL_ARB_ES2_compatibility" };      /* the last: without it ANGLE takes the number of fragment uniforms before it has asked for it (0) */
 #define NXEXT ((int)(sizeof XEXT / sizeof XEXT[0]))
 static int limit(GLenum n, int *v)
 {
@@ -681,6 +682,7 @@ static void WINAPI y_glGetIntegerv(GLenum n, int *v) { if (!limit(n, v)) { if (n
 static void WINAPI y_glGetInteger64v(GLenum n, __int64 *v) { int k = 0; y_glGetIntegerv(n, &k); *v = k; }
 static void WINAPI y_glGetFloatv(GLenum n, float *v) { int k; typedef void (WINAPI *T)(GLenum, float *); if (n == 0x846D || n == 0x846E) { v[0] = v[1] = 1; return; } if (limit(n, &k)) *v = (float)k; else REAL(T, OGL_glGetFloatv)(n, v); }
 static void WINAPI y_glGetBooleanv(GLenum n, BYTE *v) { int k; typedef void (WINAPI *T)(GLenum, BYTE *); if (limit(n, &k)) *v = k != 0; else REAL(T, OGL_glGetBooleanv)(n, v); }
+static void WINAPI y_glGetShaderPrecisionFormat(GLenum s, GLenum t, int *r, int *p) { (void)s; if (t < 0x8DF3) { r[0] = r[1] = 127; *p = 23; } else { r[0] = 31; r[1] = 30; *p = 0; } }
 static const char *WINAPI y_glGetStringi(GLenum n, unsigned i) { return n == 0x1F03 && i < NXEXT ? XEXT[i] : NULL; }
 static const GLubyte *WINAPI y_glGetString(GLenum n)
 {
@@ -714,6 +716,7 @@ static const struct { const char *n; void *f; } X_FN[] = {
     { "glStencilFuncSeparate", (void *)y_glVoid4 }, { "glStencilMaskSeparate", (void *)y_glVoid2 }, { "glStencilOpSeparate", (void *)y_glVoid4 }, { "glGenerateMipmap", (void *)y_glVoid1 }, X(glDrawBuffer), { "glReadBuffer", (void *)y_glVoid1 }, X(glDrawBuffers), { "glPolygonOffset", (void *)y_glVoid2 },
     X(glFenceSync), X(glClientWaitSync), X(glWaitSync), X(glGetSynciv), X(glIsSync), { "glDeleteSync", (void *)y_glVoid1 }, { "glGenQueries", (void *)y_glGenNames }, { "glDeleteQueries", (void *)y_glVoid2 }, { "glBeginQuery", (void *)y_glVoid2 }, { "glEndQuery", (void *)y_glVoid1 }, X(glGetQueryObjectuiv), { "glGetQueryObjectiv", (void *)y_glGetQueryObjectuiv }, X(glGetQueryiv),
     { "glBindBufferBase", (void *)y_glVoid3 }, { "glBindBufferRange", (void *)y_glVoid5 },
+    X(glGetShaderPrecisionFormat), { "glDepthRangef", (void *)y_glVoid2 }, { "glClearDepthf", (void *)y_glVoid1 }, { "glReleaseShaderCompiler", (void *)y_glVoid0 },
     X(glGetIntegerv), X(glGetInteger64v), X(glGetFloatv), X(glGetBooleanv), X(glGetStringi), X(glGetString), X(wglCreateContextAttribsARB), X(wglGetExtensionsStringARB), X(wglGetExtensionsStringEXT) };
 #undef X
 static const char *const X_HIDE[] = { "wglDX", "wglCreateBuffer", "glDebug", "glTexStorage", "glProgramBinary", "glGetProgramBinary" };
