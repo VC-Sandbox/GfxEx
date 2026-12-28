@@ -207,6 +207,7 @@ const GLubyte *WINAPI glGetString(GLenum name)
     return r;
 }
 
+static int gl32_proc(const char *n, void **f);                                         /* ogl_gl32.c */
 /* wglGetProcAddress: every distinct name once, with whether the driver has it - the program's wish list */
 #define NSEEN 4096
 static DWORD g_seen[NSEEN]; static int g_nseen, g_have, g_lack;
@@ -214,9 +215,10 @@ static DWORD hash(const char *s) { DWORD h = 2166136261u; while (*s) h = (h ^ (B
 PROC WINAPI wglGetProcAddress(LPCSTR name)
 {
     typedef PROC (WINAPI *T)(LPCSTR);
-    PROC r = (PROC)fbo_proc(name);
-    if (!r) r = (PROC)glsl_proc(name);
-    if (!r) r = REAL(T, OGL_wglGetProcAddress)(name);
+    PROC r = NULL; int x = gl32_proc(name, (void **)&r);
+    if (!x) r = (PROC)fbo_proc(name);
+    if (!x && !r) r = (PROC)glsl_proc(name);
+    if (!x && !r) r = REAL(T, OGL_wglGetProcAddress)(name);
     if ((ULONG_PTR)name > 0xFFFF) {
         DWORD h = hash(name); int i, dup = 0;
         EnterCriticalSection(&g_cs);
@@ -368,6 +370,8 @@ void WINAPI glDeleteTextures(int n, const unsigned *ids)
     if (ids) for (i = 0; i < n; i++) { if (ids[i] < NTEXP) g_tp[ids[i]].used = 0; if (ids[i] < TX_MAX) g_tx[ids[i]].w = 0; if (ids[i]) fbo_detach(ids[i]); }
     REAL(T, OGL_glDeleteTextures)(n, ids);
 }
+
+#include "ogl_gl32.c"
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 {
