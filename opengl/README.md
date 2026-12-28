@@ -63,6 +63,12 @@ Minecraft 1.13 and 1.14 stop on this driver with "The driver does not appear to 
 `GL_EXT_framebuffer_object`: the program draws into the window's back buffer, and when it leaves the framebuffer the
 picture is copied into its texture on the card. The window's sizes are not powers of two, which the driver refuses for
 textures, so such textures are made in the next power-of-two size and their coordinates scaled by the texture matrix.
+**Direct way (2026-12-28).** Minecraft draws the whole picture into one framebuffer as large as the window and then that texture over
+the window. The picture is in the back buffer already, so the layer leaves that last draw out and copies nothing; the commands the card gets are
+then nearly those of 1.12, which has no framebuffer. Anything else the program does with the texture or the window (screenshots, a second
+framebuffer, blending, drawing over it) makes the copy first, as before. It needs a back buffer that keeps its picture at SwapBuffers: the layer
+measures that in the first frames and again every 64 frames. `GFXEX_DIRECT=0` switches it off. `tools/dirtest.c` checks 44 results.
+
 Only programs that stop without framebuffer objects get this (LWJGL 3 or cocos2d-x; `GFXEX_FBO=1` / `0` forces it on or
 off). Limits: no framebuffer larger than the window, one colour texture, depth is lost when changing framebuffers.
 `tools/fbotest.c` checks 77 results; under Wine all are right with the layer (`GFXEX_FBO=2`) and with the driver's own.

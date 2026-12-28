@@ -37,5 +37,6 @@ for t in npottest npot2test npotpair npotmat; do
     $CC -O2 -march=i586 -Wall -Wno-format -o build/$(echo $t | tr a-z A-Z).EXE d3d9/tools/$t.c -luser32 -ld3d9
 done
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -mwindows -o build/FBOTEST.EXE tools/fbotest.c -lgdi32 -luser32
+$CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -Wno-misleading-indentation -mwindows -o build/DIRTEST.EXE tools/dirtest.c -lgdi32 -luser32
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -mwindows -o build/GLSLTEST.EXE tools/glsltest.c -lgdi32 -luser32
 echo "build/GLCAPS.EXE build/D3D9CAPS.EXE build/GLBENCH.EXE build/gfxd3d9.dll build/SHDIS.EXE"

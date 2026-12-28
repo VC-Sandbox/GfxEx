@@ -314,7 +314,7 @@ void WINAPI glClear(GLenum mask)
 {
     static LONG n; static int slow, nslow, done; LARGE_INTEGER t; DWORD u;
     if (!g_qf.QuadPart) QueryPerformanceFrequency(&g_qf);
-    fbo_clear(mask);
+    if (!(mask = fbo_clear(mask))) return;
     QueryPerformanceCounter(&t); REAL(T_E, OGL_glClear)(mask); u = t_us(t);
     if (++n <= 12) lprintf("glClear #%ld mask %04x: %lu us\r\n", n, mask, u);
     if (u > 100000) { slow++; nslow++; } else slow = 0;
