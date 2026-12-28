@@ -174,7 +174,11 @@ static int dir_kept(int f)                      /* back at framebuffer f: is its
     if (g_smp != f) { g_smp = 0; return 0; }
     dir_sample(n); g_smp = 0;
     for (i = 0; i < 8; i++) { if (n[i] != g_spx[i]) eq = 0; for (j = 0; j < i && n[j] != n[i]; j++) ; if (j == i) k++; }
-    if (!eq) { lputs("direct drawing: SwapBuffers does not keep the picture, back to copies\r\n"); g_keep = 0; return 0; }
+    if (!eq) {                                  /* one difference (another window in front, say) starts the measuring again; a driver that never keeps it ends it */
+        static int miss; int last = g_keep > 0; lprintf("direct drawing: the picture changed at SwapBuffers (%d), first at pixel %d: %06lx, was %06lx\r\n", miss + 1, (n[0] == g_spx[0]) + (n[0] == g_spx[0] && n[1] == g_spx[1]), n[0], g_spx[0]);
+        g_same = 0; g_keep = ++miss >= 24 ? 0 : -1; if (!g_keep) lputs("direct drawing: off, back to copies\r\n");
+        return last;                            /* after a good time the picture is taken as it is: the texture is older */
+    }
     if (g_keep < 0 && k >= 3 && ++g_same >= 3) { g_keep = 1; lputs("direct drawing: on, the back buffer keeps its picture\r\n"); }
     return g_keep > 0;
 }
