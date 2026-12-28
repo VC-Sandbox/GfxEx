@@ -754,20 +754,22 @@ static void aside(int w, int h)                             /* keep the window's
     if (wpot(w) > x_sv.pw || wpot(h) > x_sv.ph) { if (wpot(w) > x_sv.pw) x_sv.pw = wpot(w); if (wpot(h) > x_sv.ph) x_sv.ph = wpot(h); REAL(X_TI, OGL_glTexImage2D)(0x0DE1, 0, 0x8058, x_sv.pw, x_sv.ph, 0, 0x1908, 0x1401, NULL); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2801, 0x2600); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2800, 0x2600); }
     { DWORD t0 = GetTickCount(); REAL(X_CT, OGL_glCopyTexSubImage2D)(0x0DE1, 0, 0, 0, 0, 0, w, h); slow("put aside", t0, w, h); } x_sv.w = w; x_sv.h = h;
 }
+/* ATI's Windows 98 driver answers the first swap after a change of the window's size with "failed", and ANGLE (which swaps through
+ * GDI, not through this layer) then gives the context up. So that swap is made here: before a new picture, and again right before ANGLE's own. */
+static void sized(void)
+{
+    typedef HDC (WINAPI *T_DC)(void); static struct { HWND w; LONG x, y; } W[8]; static int nx; static LONG nl; int i; HDC dc = REAL(T_DC, OGL_wglGetCurrentDC)(); RECT q; HWND w = WindowFromDC(dc);
+    if (!w || !GetClientRect(w, &q)) return;
+    for (i = 0; i < 8 && W[i].w != w; i++) ;
+    if (i < 8 && (W[i].x != q.right || W[i].y != q.bottom)) { BOOL k = REAL(BOOL (WINAPI *)(HDC), OGL_wglSwapBuffers)(dc); if (InterlockedIncrement(&nl) <= 60) lprintf("gl32: window %08lx now %ldx%ld, swap of our own: %d\r\n", (DWORD)(ULONG_PTR)w, q.right, q.bottom, k); }
+    if (i == 8) { i = nx++ & 7; W[i].w = w; }
+    W[i].x = q.right; W[i].y = q.bottom;
+}
 static void fb_begin(int clear)
 {
     unsigned t;
     if (!x_cur_fb) {
-        /* ATI's Windows 98 driver answers the first swap after a change of the window's size with "failed", and ANGLE (which swaps through
-         * GDI, not through this layer) then gives the context up. So that swap is made here, before the new picture. */
-        if (!x_windrawn) {                                  /* each window's last size */
-            typedef HDC (WINAPI *T_DC)(void); static struct { HWND w; LONG x, y; } W[8]; static HWND lw; static int nx; static LONG nl; int i; HDC dc = REAL(T_DC, OGL_wglGetCurrentDC)(); RECT q; HWND w = WindowFromDC(dc);
-            if (w && GetClientRect(w, &q)) {
-                for (i = 0; i < 8 && W[i].w != w; i++) ;
-                if (i < 8 && (W[i].x != q.right || W[i].y != q.bottom)) { BOOL k = REAL(BOOL (WINAPI *)(HDC), OGL_wglSwapBuffers)(dc); if (InterlockedIncrement(&nl) <= 40) lprintf("gl32: window %08lx now %ldx%ld%s, swap of our own: %d\r\n", (DWORD)(ULONG_PTR)w, q.right, q.bottom, lw != w ? " (another one)" : "", k); }
-                if (i == 8) { i = nx++ & 7; W[i].w = w; }
-                W[i].x = q.right; W[i].y = q.bottom; lw = w; }
-        }
+        if (!x_windrawn) sized();
         x_windrawn = 1; return;
     }
     if (x_fbdrawn || flipped()) return;
@@ -842,6 +844,9 @@ static BOOL WINAPI y_wglMakeCurrent(HDC dc, HGLRC rc)
     typedef BOOL (WINAPI *T)(HDC, HGLRC); typedef HGLRC (WINAPI *T_CC)(HDC); typedef BOOL (WINAPI *T_SH)(HGLRC, HGLRC); typedef BOOL (WINAPI *T_DEL)(HGLRC); T mc = REAL(T, OGL_wglMakeCurrent); HWND w = rc ? WindowFromDC(dc) : NULL; int i, f = -1; BOOL r;
     if (x_rcn >= 0) { x_rc[x_rcn].fs[0] = x_fsv[0]; x_rc[x_rcn].fs[1] = x_fsv[1]; }
     if (!rc) { x_prog_rc = NULL; return wglMakeCurrent(dc, rc); }
+    for (i = 0; i < 24; i++) if (x_rc[i].w && x_rc[i].rc != x_rc[i].of && !IsWindow(x_rc[i].w)) {      /* its window is gone: give its buffers back */
+        if (i == x_rcn) { mc(NULL, NULL); x_rcn = -1; }
+        { BOOL k = REAL(T_DEL, OGL_wglDeleteContext)(x_rc[i].rc); static LONG n; if (InterlockedIncrement(&n) <= 30) lprintf("gl32: window %08lx is gone, its context deleted: %d\r\n", (DWORD)(ULONG_PTR)x_rc[i].w, k); } ZeroMemory(&x_rc[i], sizeof x_rc[0]); }
     for (i = 0; i < 24; i++) { if (x_rc[i].w && x_rc[i].w == w && x_rc[i].of == rc) break; if (!x_rc[i].w && f < 0) f = i; }
     if (i == 24) {
         if (f < 0) for (f = 0; f < 23 && (IsWindow(x_rc[f].w) || x_rc[f].rc == x_rc[f].of || f == x_rcn); f++) ;
@@ -864,7 +869,7 @@ static BOOL WINAPI y_wglDeleteContext(HGLRC rc) { typedef BOOL (WINAPI *T_DEL)(H
 static void WINAPI y_glDrawBuffer(GLenum b) { (void)b; } static void WINAPI y_glDrawBuffers(int n, const GLenum *b) { (void)n; (void)b; }
 
 /* ------------------------------------------------------------------ queries, fences, limits */
-static void *WINAPI y_glFenceSync(GLenum c, unsigned f) { (void)c; (void)f; { static int bad; bad = x_ms > 400 ? bad + 1 : 0; x_ms = 0; if (bad >= 4 && !x_nofx) { x_nofx = 1; lputs("gl32: framebuffers take over 0.4 s per picture: left out from now on\r\n"); } } x_windrawn = 0; x_dir = 0; x_comp = 0; x_sv.w = 0; vs(); return (void *)1; }
+static void *WINAPI y_glFenceSync(GLenum c, unsigned f) { (void)c; (void)f; if (x_windrawn) sized(); { static int bad; bad = x_ms > 400 ? bad + 1 : 0; x_ms = 0; if (bad >= 4 && !x_nofx) { x_nofx = 1; lputs("gl32: framebuffers take over 0.4 s per picture: left out from now on\r\n"); } } x_windrawn = 0; x_dir = 0; x_comp = 0; x_sv.w = 0; vs(); return (void *)1; }
 static GLenum WINAPI y_glClientWaitSync(void *s, unsigned f, unsigned __int64 t) { (void)s; (void)f; (void)t; return 0x911A; }
 static void WINAPI y_glWaitSync(void *s, unsigned f, unsigned __int64 t) { (void)s; (void)f; (void)t; }
 static void WINAPI y_glGetSynciv(void *s, GLenum p, int n, int *l, int *v) { (void)s; if (n > 0 && v) *v = p == 0x9114 ? 0x9119 : p == 0x9112 ? 0x9116 : 0; if (l) *l = 1; }
@@ -894,6 +899,17 @@ static const GLubyte *WINAPI y_glGetString(GLenum n)
     if (n == GL_SHADING_LANGUAGE_VERSION) return (const GLubyte *)"1.50 GfxEx";
     if (n == GL_EXTENSIONS) { ext[0] = 0; for (i = 0; i < NXEXT; i++) { lstrcatA(ext, XEXT[i]); lstrcatA(ext, " "); } return (const GLubyte *)ext; }
     return REAL(T, OGL_glGetString)(n);
+}
+/* ANGLE wants 24 bits of depth and 8 of stencil with every window; its program draws flat. On a card with 32 MB that is the difference between
+ * pictures drawn by the card and by the processor: the format with the least of both, else as the driver chooses. */
+static BOOL WINAPI y_wglChoosePixelFormatARB(HDC dc, const int *ia, const float *fa, UINT mx, int *out, UINT *n)
+{
+    typedef BOOL (WINAPI *TC)(HDC, const int *, const float *, UINT, int *, UINT *); typedef int (WINAPI *TD)(HDC, int, UINT, PIXELFORMATDESCRIPTOR *); TD ds = REAL(TD, OGL_wglDescribePixelFormat); TC f = (TC)rp("wglChoosePixelFormatARB");
+    PIXELFORMATDESCRIPTOR d; int i, best = 0, bits = 999, cnt = ds(dc, 1, sizeof d, &d);
+    for (i = 1; i <= cnt && i < 300; i++) { DWORD w = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER; int c; ZeroMemory(&d, sizeof d); if (!ds(dc, i, sizeof d, &d) || (d.dwFlags & w) != w || (d.dwFlags & (PFD_GENERIC_FORMAT | PFD_STEREO)) || d.iPixelType || d.cRedBits != 8 || d.cAlphaBits != 8) continue; c = d.cDepthBits + d.cStencilBits + d.cAccumBits + 32 * d.cAuxBuffers; if (c < bits) { bits = c; best = i; } }
+    if (!best) return f ? f(dc, ia, fa, mx, out, n) : FALSE;
+    ds(dc, best, sizeof d, &d); lprintf("gl32: window format %d of %d: colour %d alpha %d depth %d stencil %d flags %08lx\r\n", best, cnt, d.cColorBits, d.cAlphaBits, d.cDepthBits, d.cStencilBits, d.dwFlags);
+    if (mx && out) out[0] = best; if (n) *n = 1; return TRUE;
 }
 static HGLRC WINAPI y_wglCreateContextAttribsARB(HDC dc, HGLRC sh, const int *a)
 {
@@ -939,7 +955,7 @@ static const struct { const char *n; void *f; } X_FN[] = {
     X(glFenceSync), X(glClientWaitSync), X(glWaitSync), X(glGetSynciv), X(glIsSync), { "glDeleteSync", (void *)y_glVoid1 }, { "glGenQueries", (void *)y_glGenNames }, { "glDeleteQueries", (void *)y_glVoid2 }, { "glBeginQuery", (void *)y_glVoid2 }, { "glEndQuery", (void *)y_glVoid1 }, X(glGetQueryObjectuiv), { "glGetQueryObjectiv", (void *)y_glGetQueryObjectuiv }, X(glGetQueryiv),
     { "glBindBufferBase", (void *)y_glVoid3 }, { "glBindBufferRange", (void *)y_glVoid5 },
     X(glGetShaderPrecisionFormat), { "glDepthRangef", (void *)y_glVoid2 }, { "glClearDepthf", (void *)y_glVoid1 }, { "glReleaseShaderCompiler", (void *)y_glVoid0 },
-    X(glGetIntegerv), X(glGetInteger64v), X(glGetFloatv), X(glGetBooleanv), X(glGetStringi), X(glGetString), X(wglCreateContextAttribsARB), X(wglMakeCurrent), X(wglGetCurrentContext), X(wglDeleteContext), X(glBlendFunc), X(glScissor), X(glClearColor), X(glColorMask), X(wglGetExtensionsStringARB), X(wglGetExtensionsStringEXT) };
+    X(glGetIntegerv), X(glGetInteger64v), X(glGetFloatv), X(glGetBooleanv), X(glGetStringi), X(glGetString), X(wglCreateContextAttribsARB), X(wglChoosePixelFormatARB), X(wglMakeCurrent), X(wglGetCurrentContext), X(wglDeleteContext), X(glBlendFunc), X(glScissor), X(glClearColor), X(glColorMask), X(wglGetExtensionsStringARB), X(wglGetExtensionsStringEXT) };
 #undef X
 static const char *const X_HIDE[] = { "wglDX", "wglCreateBuffer", "glDebug", "glTexStorage", "glProgramBinary", "glGetProgramBinary" };
 /* 1: *f is this layer's answer (NULL = not there) */
