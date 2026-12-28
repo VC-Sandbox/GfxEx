@@ -762,7 +762,7 @@ static void sized(void)
     typedef HDC (WINAPI *T_DC)(void); typedef HGLRC (WINAPI *T_RC)(void); typedef BOOL (WINAPI *T_MC)(HDC, HGLRC); static struct { HWND w; LONG x, y; } W[8]; static int nx; static LONG nl; int i; HDC dc = REAL(T_DC, OGL_wglGetCurrentDC)(); RECT q; HWND w = WindowFromDC(dc);
     if (!w || !GetClientRect(w, &q)) return;
     for (i = 0; i < 8 && W[i].w != w; i++) ;
-    if (i < 8 && (W[i].x != q.right || W[i].y != q.bottom)) { HGLRC rc = REAL(T_RC, OGL_wglGetCurrentContext)(); T_MC m = REAL(T_MC, OGL_wglMakeCurrent); BOOL k; m(NULL, NULL); k = m(dc, rc);
+    if (i == 8 || W[i].x != q.right || W[i].y != q.bottom) { HGLRC rc = REAL(T_RC, OGL_wglGetCurrentContext)(); T_MC m = REAL(T_MC, OGL_wglMakeCurrent); BOOL k; m(NULL, NULL); k = m(dc, rc);
         if (InterlockedIncrement(&nl) <= 60) lprintf("gl32: window %08lx now %ldx%ld, context taken again: %d%s\r\n", (DWORD)(ULONG_PTR)w, q.right, q.bottom, k, x_windrawn ? " (in the middle of a picture)" : "");
         if (x_windrawn) InvalidateRect(w, NULL, FALSE); }  /* this picture was drawn with the old height: ask the program for another */
     if (i == 8) { i = nx++ & 7; W[i].w = w; }
