@@ -276,7 +276,7 @@ static void run(CODE *c, int i, EVC *e)
 #define GX_FB 256
 typedef struct { BYTE used, frag, ok; char *src; CODE *c; } GSH;
 typedef struct { BYTE used, linked, cov, rrect, nsamp, warned; CODE *v, *f; unsigned vs, fs; struct { char n[48]; int loc; } bind[16]; int nbind; short vin[16], fin[16], fout_v[16]; int nvin, nfin; short outv; short un[VRMAX * 2]; int nun; DWORD serial; short u_rad, u_rect, u_flip; } GPR;
-static struct { WORD w, h, pw, ph; BYTE kind, filt; } x_tx[GX_TEX];                 /* kind: 1 as given, 2 one channel and 4 alpha (both as intensity: every channel has the value), 3 two channels */
+static struct { WORD w, h, pw, ph; BYTE kind, vf; } x_tx[GX_TEX];                 /* kind: 1 as given, 2 one channel and 4 alpha (both as intensity: every channel has the value), 3 two channels */
 static struct { BYTE *p; DWORD n; BYTE used, map; } x_bf[GX_BUF];
 static GSH x_sh[GX_SH]; static GPR *x_pr[GX_PR]; static struct { BYTE used; unsigned tex, rb; } x_fb[GX_FB];
 static struct { BYTE en, norm; int size; GLenum type; int stride; const BYTE *p; unsigned buf, div; float cur[4]; } x_at[16]; static unsigned x_inst;
@@ -292,7 +292,8 @@ static X_AT r_act, r_cact; static unsigned (WINAPI *r_genfs)(unsigned); static v
 static void (WINAPI *r_c2)(GLenum, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned); static void (WINAPI *r_c3)(GLenum, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned);
 static void (WINAPI *r_a1)(GLenum, unsigned, unsigned, unsigned, unsigned, unsigned); static void (WINAPI *r_k)(unsigned, const float *); static void (WINAPI *r_bfs)(GLenum, GLenum, GLenum, GLenum); static unsigned x_fsv[2]; static int x_procs, x_fson, x_usefs;
 /* a call that takes the driver long: it draws or copies in software then */
-static void slow(const char *w, DWORD t0, int a, int b) { static LONG n; DWORD d = GetTickCount() - t0; if (d >= 60 && InterlockedIncrement(&n) <= 60) lprintf("gl32: SLOW %s %lu ms (%d, %d) program %u framebuffer %u\r\n", w, d, a, b, x_prog, x_cur_fb); }
+static DWORD x_ms; static int x_nofx;                       /* time of this picture in such calls; 1: no framebuffers any more, they block Windows */
+static void slow(const char *w, DWORD t0, int a, int b) { static LONG n; DWORD d = GetTickCount() - t0; if (x_cur_fb) x_ms += d; if (d >= 60 && InterlockedIncrement(&n) <= 60) lprintf("gl32: SLOW %s %lu ms (%d, %d) program %u framebuffer %u\r\n", w, d, a, b, x_prog, x_cur_fb); }
 static void *rp(const char *n) { typedef PROC (WINAPI *T)(LPCSTR); return (void *)REAL(T, OGL_wglGetProcAddress)(n); }
 
 /* ANGLE is a DLL of its own in some programs, and built into the browser's main DLL in Chromium and Edge */
@@ -328,6 +329,7 @@ static WORD wpot(int n) { int p = 1; while (p < n) p <<= 1; return (WORD)p; }
 static GLenum tfmt(int kind, GLenum f) { return kind == 2 || kind == 4 ? 0x1909 : kind == 3 ? 0x190A : f; }
 static void sub(unsigned t, int x, int y, int w, int h, GLenum f, GLenum ty, const void *p)
 {
+    x_tx[t].vf = 0;
     int k = x_tx[t].kind, W = x_tx[t].w, H = x_tx[t].h; GLenum g = tfmt(k, f); X_TS ts = REAL(X_TS, OGL_glTexSubImage2D); X_PS ps = REAL(X_PS, OGL_glPixelStorei);
     ts(0x0DE1, 0, x, y, w, h, g, ty, p);
     if ((x + w == W && W < x_tx[t].pw) || (y + h == H && H < x_tx[t].ph)) {          /* the last column and row once more outside: linear filtering reads them */
@@ -347,13 +349,14 @@ static void WINAPI y_glTexImage2D(GLenum tg, int lv, int in, int w, int h, int b
     else if (f == 0x1907) i2 = 0x8051; else i2 = 0x8058;
     if (ty != 0x1401 && ty != 0x8367 && ty != 0x8035 && ty != 0x8363 && ty != 0x8033 && ty != 0x8034) { XW("gl32: texture type %04x (format %04x, internal %04x)\r\n", ty, f, in); if (p) return; ty = 0x1401; }
     if (f == 0x84F9 || f == 0x1902) { x_tx[t].w = w; x_tx[t].h = h; return; }       /* depth textures: only announced */
-    x_tx[t].w = w; x_tx[t].h = h; x_tx[t].pw = wpot(w); x_tx[t].ph = wpot(h); x_tx[t].kind = k;
+    x_tx[t].w = w; x_tx[t].h = h; x_tx[t].pw = wpot(w); x_tx[t].ph = wpot(h); x_tx[t].kind = k; x_tx[t].vf = 0;
     unit(0); rbind(0, t); ti(0x0DE1, 0, i2, x_tx[t].pw, x_tx[t].ph, 0, tfmt(k, f), ty, x_tx[t].pw == w && x_tx[t].ph == h ? p : NULL);
     if (p && !(x_tx[t].pw == w && x_tx[t].ph == h)) sub(t, 0, 0, w, h, f, ty, p);
     (void)b;
 }
 static void WINAPI y_glTexSubImage2D(GLenum tg, int lv, int x, int y, int w, int h, GLenum f, GLenum ty, const void *p) { unsigned t = x_bound[x_act]; if (tg != 0x0DE1 || !t || t >= GX_TEX || lv || !w || !h) return; unit(0); rbind(0, t); sub(t, x, y, w, h, f, ty, p); }
-static void WINAPI y_glCopyTexSubImage2D(GLenum tg, int lv, int x, int y, int sx, int sy, int w, int h) { unsigned t = x_bound[x_act]; if (tg != 0x0DE1 || !t || lv) return; unit(0); rbind(0, t); REAL(X_CT, OGL_glCopyTexSubImage2D)(tg, 0, x, y, sx, sy, w, h); }
+static int copyout(unsigned t, int x, int y, int sx, int sy, int w, int h);
+static void WINAPI y_glCopyTexSubImage2D(GLenum tg, int lv, int x, int y, int sx, int sy, int w, int h) { unsigned t = x_bound[x_act]; if (tg != 0x0DE1 || !t || t >= GX_TEX || lv) return; unit(0); rbind(0, t); if (copyout(t, x, y, sx, sy, w, h)) return; x_tx[t].vf = 0; REAL(X_CT, OGL_glCopyTexSubImage2D)(tg, 0, x, y, sx, sy, w, h); }
 static void WINAPI y_glCopyTexImage2D(GLenum tg, int lv, GLenum in, int x, int y, int w, int h, int b) { (void)b; y_glTexImage2D(tg, lv, in, w, h, 0, 0x1908, 0x1401, NULL); y_glCopyTexSubImage2D(tg, lv, 0, 0, x, y, w, h); }
 static void WINAPI y_glBindTexture(GLenum tg, unsigned t) { if (tg != 0x0DE1) return; x_bound[x_act] = t; unit(0); rbind(0, t); }
 static void WINAPI y_glActiveTexture(GLenum u) { x_act = (u - 0x84C0) & 15; }
@@ -593,11 +596,17 @@ static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva,
     { static LONG nl; if (InterlockedIncrement(&nl) <= 40) lprintf("gl32: mask %dx%d at %d,%d for program %u\r\n", bw, bh, bx, by, x_prog); }
     return slot;
 }
-static void fb_begin(int clear);
+static unsigned x_dir; static int x_comp, x_dX, x_dY, x_R[4];   /* the framebuffer that is drawn straight into the window; whether its texture has been shown; pixel x,y of it is x + dX, dY - y there; the part of the window it covers */
+#define BIG(w, h) ((w) * (h) > 200000)
+static struct { int w, h, W, H, dX, dY, R[4], known, tries; } x_lrn[8]; static int x_nlrn;       /* where textures of that size went in a window of that size */
+static int learnt(int w, int h, int W, int H, int add) { int i; for (i = 0; i < 8; i++) if (x_lrn[i].w == w && x_lrn[i].h == h && x_lrn[i].W == W && x_lrn[i].H == H) return i; if (!add) return -1; i = x_nlrn++ & 7; ZeroMemory(&x_lrn[i], sizeof x_lrn[0]); x_lrn[i].w = w; x_lrn[i].h = h; x_lrn[i].W = W; x_lrn[i].H = H; return i; }
+static int flipped(void) { return x_dir && x_cur_fb == x_dir; }
+static void fb_begin(int clear); static void winsize(int *w, int *h);
 static void emit(int f, int l, const WORD *ix, int n, int ntex, int msk, int video)      /* vertices f..l; textures on units 0.., the mask after them */
 {
     int k, i, tot = ntex + (msk >= 0); X_PTR vp = REAL(X_PTR, OGL_glVertexPointer), cp = REAL(X_PTR, OGL_glColorPointer), tp = REAL(X_PTR, OGL_glTexCoordPointer);
     if (msk >= 0) { for (i = f; i <= l; i++) { x_v[i].tc[ntex][0] = (x_v[i].wx - x_mk[msk].bx) / x_mk[msk].pw; x_v[i].tc[ntex][1] = (x_v[i].wy - x_mk[msk].by) / x_mk[msk].ph; } rbind(ntex, x_mk[msk].tex); }
+    if (flipped()) for (i = f; i <= l; i++) x_v[i].pos[1] = -x_v[i].pos[1];
     for (k = 3; k >= 0; k--) { if (!r_act && k) continue; ton(k, k < tot); if (r_cact) r_cact(0x84C0 + k); if (k < tot) { REAL(T_E, OGL_glEnableClientState)(0x8078); tp(2, 0x1406, sizeof(GVX), x_v[0].tc[k]); } else REAL(T_E, OGL_glDisableClientState)(0x8078); }
     if (video != x_fson) { if (video) REAL(T_E, OGL_glEnable)(0x8920); else REAL(T_E, OGL_glDisable)(0x8920); x_fson = video; }
     REAL(T_E, OGL_glEnableClientState)(0x8074); vp(4, 0x1406, sizeof(GVX), x_v[0].pos); REAL(T_E, OGL_glEnableClientState)(0x8076); cp(4, 0x1406, sizeof(GVX), x_v[0].col);
@@ -610,9 +619,25 @@ static void draw(int nv, int ni)                            /* x_v[0..nv-1] stil
     for (i = 0; i < p->f->nv; i++) if (p->f->v[i].kind == 4 && ntex < 3 && !(p->nsamp > 1 && find(p->f->v[i].n, "DstTexture"))) un[ntex++] = (int)p->f->st[p->f->v[i].at] & 7;
     if (ntex >= 3 && x_usefs) video = 1; else if (ntex > 1) { if (!p->warned) { p->warned = 1; XW("gl32: program %u with %d textures: only the first is drawn\r\n", x_prog, p->nsamp); logsrc(x_sh[p->fs].src ? x_sh[p->fs].src : "(shader deleted)"); } ntex = 1; }
     for (k = 0; k < ntex; k++) { unsigned t = x_bound[un[k]]; if (!t || t >= GX_TEX || !x_tx[t].w) { XW("gl32: program %u: no texture on unit %d\r\n", x_prog, un[k]); return; } }
+    if (x_fbdrawn == 2) return;
     e.noclamp = 1; texels(&e, 1, 1, 1, 1);                  /* coordinates */
-    if (ntex) for (i = 0; i < nv; i++) { fsrun(p, x_v[i].va, x_v[i].wx, x_v[i].wy, &e, o); for (k = 0; k < ntex; k++) { unsigned t = x_bound[un[k]]; x_v[i].tc[k][0] = e.tc[un[k]][0] * x_tx[t].w / x_tx[t].pw; x_v[i].tc[k][1] = e.tc[un[k]][1] * x_tx[t].h / x_tx[t].ph; } }
+    if (ntex) for (i = 0; i < nv; i++) { fsrun(p, x_v[i].va, x_v[i].wx, x_v[i].wy, &e, o); for (k = 0; k < ntex; k++) { unsigned t = x_bound[un[k]]; x_v[i].tc[k][0] = e.tc[un[k]][0] * x_tx[t].w / x_tx[t].pw; x_v[i].tc[k][1] = (x_tx[t].vf ? 1 - e.tc[un[k]][1] : e.tc[un[k]][1]) * x_tx[t].h / x_tx[t].ph; } }
     e.noclamp = 0;
+    if (!x_cur_fb && ntex == 1 && BIG(x_tx[x_bound[un[0]]].w, x_tx[x_bound[un[0]]].h)) {      /* a large texture put in the window: where? */
+        unsigned t = x_bound[un[0]]; int W, H, j, ok = 1; float ox = 0, oy = 0, R[4] = { 1e9f, 1e9f, -1e9f, -1e9f }; winsize(&W, &H);
+        for (j = 1; j < GX_FB && !(x_fb[j].used && x_fb[j].tex == t); j++) ;
+        if (j < GX_FB) {
+            for (i = 0; i < nv; i++) { float a = x_v[i].wx - x_v[i].tc[0][0] * x_tx[t].pw, b = x_v[i].wy + x_v[i].tc[0][1] * x_tx[t].ph; if (!i) { ox = a; oy = b; } else if (fabs_f(a - ox) > 0.7f || fabs_f(b - oy) > 0.7f) ok = 0;
+                if (x_v[i].wx < R[0]) R[0] = x_v[i].wx; if (x_v[i].wx > R[2]) R[2] = x_v[i].wx; if (x_v[i].wy < R[1]) R[1] = x_v[i].wy; if (x_v[i].wy > R[3]) R[3] = x_v[i].wy; }
+            i = learnt(x_tx[t].w, x_tx[t].h, W, H, 1);
+            if (ok) { int dX = (int)floor_f(ox + 0.5f), dY = (int)floor_f(oy + 0.5f); if (!x_lrn[i].known || x_lrn[i].dX != dX || x_lrn[i].dY != dY || x_lrn[i].R[1] != (int)floor_f(R[1] + 0.5f)) { static LONG n; if (InterlockedIncrement(&n) <= 20) lprintf("gl32: framebuffer %d (%dx%d) goes to %d,%d in the window from now on\r\n", j, x_tx[t].w, x_tx[t].h, dX, dY); } x_lrn[i].dX = dX; x_lrn[i].dY = dY; for (k = 0; k < 4; k++) x_lrn[i].R[k] = (int)floor_f(R[k] + 0.5f); x_lrn[i].known = 1; }
+            else if (x_dir) { x_lrn[i].known = 0; x_lrn[i].tries = 99; XW("gl32: framebuffer %d is no longer shown one to one\r\n", j); }
+            if (x_dir && x_fb[x_dir].tex == t) { x_comp = 1; x_windrawn = 1; return; }
+        }
+    }
+    if (!x_cur_fb && x_dir && !x_comp) {                    /* before it is shown: what lies under it would only spoil it */
+        float a = 1e9f, b = 1e9f, c = -1e9f, d = -1e9f; for (i = 0; i < nv; i++) { if (x_v[i].wx < a) a = x_v[i].wx; if (x_v[i].wx > c) c = x_v[i].wx; if (x_v[i].wy < b) b = x_v[i].wy; if (x_v[i].wy > d) d = x_v[i].wy; }
+        if (a < x_R[2] - 1 && c > x_R[0] + 1 && b < x_R[3] - 1 && d > x_R[1] + 1) return; }
     for (f = 0; f < ni;) {                                  /* one connected figure at a time where the shader depends on the place; else all */
         int g = ni, lo = 0, hi = nv - 1, m = -1; float cx = 0, cy = 0, cva[40]; ZeroMemory(cva, sizeof cva);
         if (p->cov) {
@@ -692,6 +717,21 @@ static void WINAPI y_glDrawElementsInstanced(GLenum m, int n, GLenum t, const vo
 static void WINAPI y_glDrawRangeElements(GLenum mode, unsigned a, unsigned b, int n, GLenum ty, const void *p) { (void)a; (void)b; y_glDrawElements(mode, n, ty, p); }
 
 /* ------------------------------------------------------------------ framebuffers: drawn at the lower left of the back buffer, then copied into the texture */
+static struct { BYTE bl, sc, dither; GLenum f[4]; int box[4]; float cc[4]; BYTE cm[4]; } x_st = { 0, 0, 1, { 1, 0, 1, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 1, 1, 1, 1 } };         /* what is handed on to the driver, to say it again to another context */
+/* A large framebuffer (Chromium: the whole page, for effects that read what is behind them) is not copied to and fro: copies of it take a second
+ * per picture. The first time it goes the slow way and the layer notes where its texture is put in the window; from then on it is drawn there at
+ * once, upside down as it will be shown (x_dir), and the drawing of its texture is left out. */
+static void vs(void)                                        /* viewport and scissor as they are for where we draw */
+{
+    if (x_cur_fb && x_fbdrawn == 1) {                       /* a texture at the lower left: never outside it (a clear would be) */
+        unsigned t = x_fb[x_cur_fb].tex; int a = 0, b = 0, c = x_tx[t].w, d = x_tx[t].h; if (x_vp[2]) REAL(T_4I, OGL_glViewport)(x_vp[0], x_vp[1], x_vp[2], x_vp[3]);
+        if (x_st.sc) { if (x_st.box[0] > a) a = x_st.box[0]; if (x_st.box[1] > b) b = x_st.box[1]; if (x_st.box[0] + x_st.box[2] < c) c = x_st.box[0] + x_st.box[2]; if (x_st.box[1] + x_st.box[3] < d) d = x_st.box[1] + x_st.box[3]; if (c < a) c = a; if (d < b) d = b; }
+        REAL(T_E, OGL_glEnable)(0x0C11); REAL(T_4I, OGL_glScissor)(a, b, c - a, d - b); return; }
+    if (!flipped()) { if (x_vp[2]) REAL(T_4I, OGL_glViewport)(x_vp[0], x_vp[1], x_vp[2], x_vp[3]); if (x_st.box[2]) REAL(T_4I, OGL_glScissor)(x_st.box[0], x_st.box[1], x_st.box[2], x_st.box[3]); if (x_st.sc) REAL(T_E, OGL_glEnable)(0x0C11); else REAL(T_E, OGL_glDisable)(0x0C11); return; }
+    {   int a = x_R[0], b = x_R[1], c = x_R[2], d = x_R[3]; REAL(T_4I, OGL_glViewport)(x_vp[0] + x_dX, x_dY - x_vp[1] - x_vp[3], x_vp[2], x_vp[3]);
+        if (x_st.sc) { int e = x_st.box[0] + x_dX, f = x_dY - x_st.box[1] - x_st.box[3], g = e + x_st.box[2], h = f + x_st.box[3]; if (e > a) a = e; if (f > b) b = f; if (g < c) c = g; if (h < d) d = h; }
+        if (c < a) c = a; if (d < b) d = b; REAL(T_E, OGL_glEnable)(0x0C11); REAL(T_4I, OGL_glScissor)(a, b, c - a, d - b); }
+}
 static unsigned x_rd_fb; static struct { unsigned tex; int pw, ph, w, h; } x_sv;                        /* the framebuffer to read from; the part of the window's picture put aside */
 /* texture t (part s0,t0..s1,t1) over x0,y0..x1,y1 of a W x H area at the lower left of the back buffer, as it is */
 static void restate(void);
@@ -730,21 +770,31 @@ static void fb_begin(int clear)
         }
         x_windrawn = 1; return;
     }
-    if (x_fbdrawn) return;
-    x_fbdrawn = 1; t = x_fb[x_cur_fb].tex; if (!t || t >= GX_TEX || !x_tx[t].w) return;
-    if (x_windrawn) aside(x_tx[t].w, x_tx[t].h);
+    if (x_fbdrawn || flipped()) return;
+    if (x_nofx) { x_fbdrawn = 2; return; }
+    t = x_fb[x_cur_fb].tex; if (!t || t >= GX_TEX || !x_tx[t].w) { x_fbdrawn = 1; return; }
+    if (BIG(x_tx[t].w, x_tx[t].h)) {
+        int W, H, i, k; winsize(&W, &H); i = learnt(x_tx[t].w, x_tx[t].h, W, H, 1);
+        if (x_dir || x_windrawn || (!x_lrn[i].known && x_lrn[i].tries++ > 6)) { x_fbdrawn = 2; XW("gl32: framebuffer %u (%dx%d): %s, not drawn\r\n", x_cur_fb, x_tx[t].w, x_tx[t].h, x_dir ? "a second large one in this picture" : x_windrawn ? "large, while the window is being drawn" : "never shown in one piece"); return; }
+        if (x_lrn[i].known) { x_dir = x_cur_fb; x_dX = x_lrn[i].dX; x_dY = x_lrn[i].dY; for (k = 0; k < 4; k++) x_R[k] = x_lrn[i].R[k]; x_comp = 0; vs(); return; }
+    }
+    x_fbdrawn = 1; if (x_windrawn || x_dir) aside(x_tx[t].w, x_tx[t].h);
     if (!clear) quad(t, 0, 0, (float)x_tx[t].w / x_tx[t].pw, (float)x_tx[t].h / x_tx[t].ph, 0, 0, x_tx[t].w, x_tx[t].h, x_tx[t].w, x_tx[t].h);
+    vs();
 }
 static void fb_end(void)
 {
-    unsigned t = x_fb[x_cur_fb].tex; int d = x_fbdrawn; x_fbdrawn = 0; if (!x_cur_fb || !d || !t || t >= GX_TEX || !x_tx[t].w) return;
+    unsigned t = x_fb[x_cur_fb].tex; int d = x_fbdrawn; x_fbdrawn = 0; if (!x_cur_fb || d != 1 || !t || t >= GX_TEX || !x_tx[t].w) return;
     rbind(0, t); unit(0); { DWORD t0 = GetTickCount(); REAL(X_CT, OGL_glCopyTexSubImage2D)(0x0DE1, 0, 0, 0, 0, 0, x_tx[t].w, x_tx[t].h); slow("copy into the texture", t0, x_tx[t].w, x_tx[t].h); }
-    if (x_windrawn && x_sv.w) { quad(x_sv.tex, 0, 0, (float)x_sv.w / x_sv.pw, (float)x_sv.h / x_sv.ph, 0, 0, x_sv.w, x_sv.h, x_sv.w, x_sv.h); x_sv.w = 0; }
+    x_tx[t].vf = 0; if (x_sv.w) { quad(x_sv.tex, 0, 0, (float)x_sv.w / x_sv.pw, (float)x_sv.h / x_sv.ph, 0, 0, x_sv.w, x_sv.h, x_sv.w, x_sv.h); x_sv.w = 0; }
 }
-static void WINAPI y_glBindFramebuffer(GLenum t, unsigned f) { if (f >= GX_FB) { XW("gl32: framebuffer %u\r\n", f); return; } if (t != 0x8CA9) x_rd_fb = f; if (t != 0x8CA8 && f != x_cur_fb) { fb_end(); x_cur_fb = f; } }
+static void WINAPI y_glBindFramebuffer(GLenum t, unsigned f) { if (f >= GX_FB) { XW("gl32: framebuffer %u\r\n", f); return; } if (t != 0x8CA9) x_rd_fb = f; if (t != 0x8CA8 && f != x_cur_fb) { fb_end(); x_cur_fb = f; vs(); } }
 static void WINAPI y_glBlitFramebuffer(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, unsigned m, GLenum fl)
 {
     unsigned s = x_fb[x_rd_fb].tex, d = x_fb[x_cur_fb].tex; int W, H; (void)fl; if (!(m & 0x4000) || x_rd_fb == x_cur_fb) return;
+    if (x_dir && x_rd_fb == x_dir) {                        /* what is behind an effect: kept upside down (vf) */
+        int h, w = sx1 - sx0, g = sy1 - sy0; if (!x_cur_fb || !d || d >= GX_TEX || !x_tx[d].w || x_fbdrawn || w != dx1 - dx0 || g != dy1 - dy0 || w <= 0 || g <= 0) { XW("gl32: this copy of the picture is not possible\r\n"); return; }
+        h = x_tx[d].h; rbind(0, d); unit(0); REAL(X_CT, OGL_glCopyTexSubImage2D)(0x0DE1, 0, dx0, h - dy1, sx0 + x_dX, x_dY - sy1, w, g); x_tx[d].vf = 1; return; }
     if (!x_rd_fb) {                                         /* from the window's picture, which is in the back buffer */
         if (!x_cur_fb || !d || d >= GX_TEX || !x_tx[d].w || x_fbdrawn || sx1 - sx0 != dx1 - dx0 || sy1 - sy0 != dy1 - dy0 || sx1 < sx0 || dy1 < dy0) { XW("gl32: this copy from the window is not possible\r\n"); return; }
         rbind(0, d); unit(0); REAL(X_CT, OGL_glCopyTexSubImage2D)(0x0DE1, 0, dx0, dy0, sx0, sy0, sx1 - sx0, sy1 - sy0); return; }
@@ -752,6 +802,7 @@ static void WINAPI y_glBlitFramebuffer(int sx0, int sy0, int sx1, int sy1, int d
     fb_begin(0); if (x_cur_fb) { if (!d || d >= GX_TEX) return; W = x_tx[d].w; H = x_tx[d].h; } else winsize(&W, &H);
     quad(s, (float)sx0 / x_tx[s].pw, (float)sy0 / x_tx[s].ph, (float)sx1 / x_tx[s].pw, (float)sy1 / x_tx[s].ph, dx0, dy0, dx1, dy1, W, H);
 }
+static int copyout(unsigned t, int x, int y, int sx, int sy, int w, int h) { if (!x_dir || x_rd_fb != x_dir) return 0; REAL(X_CT, OGL_glCopyTexSubImage2D)(0x0DE1, 0, x, x_tx[t].h - y - h, sx + x_dX, x_dY - sy - h, w, h); x_tx[t].vf = 1; return 1; }
 static void WINAPI y_glGenFramebuffers(int n, unsigned *o) { int i, k; for (i = 0; i < n; i++) { for (k = 1; k < GX_FB - 1 && x_fb[k].used; k++) ; x_fb[k].used = 1; x_fb[k].tex = x_fb[k].rb = 0; o[i] = k; } }
 static void WINAPI y_glDeleteFramebuffers(int n, const unsigned *o) { int i; for (i = 0; i < n; i++) if (o[i] && o[i] < GX_FB) { if (x_cur_fb == o[i]) { fb_end(); x_cur_fb = 0; } x_fb[o[i]].used = 0; } }
 static void WINAPI y_glFramebufferTexture2D(GLenum t, GLenum a, GLenum tt, unsigned x, int l) { (void)t; (void)tt; (void)l; if (a == 0x8CE0 && x_cur_fb) { if (x_fb[x_cur_fb].tex != x) fb_end(); x_fb[x_cur_fb].tex = x; } }
@@ -761,14 +812,17 @@ static void WINAPI y_glGenNames(int n, unsigned *o) { static unsigned k = 1; whi
 static void WINAPI y_glVoid2(unsigned a, unsigned b) { (void)a; (void)b; }
 static void WINAPI y_glVoid0(void) { }
 static void WINAPI y_glVoid1(unsigned a) { (void)a; } static void WINAPI y_glVoid3(unsigned a, unsigned b, unsigned c) { (void)a; (void)b; (void)c; } static void WINAPI y_glVoid4(unsigned a, unsigned b, unsigned c, unsigned d) { (void)a; (void)b; (void)c; (void)d; } static void WINAPI y_glVoid5(unsigned a, unsigned b, unsigned c, unsigned d, unsigned e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
-static void WINAPI y_glViewport(int x, int y, int w, int h) { x_vp[0] = x; x_vp[1] = y; x_vp[2] = w; x_vp[3] = h; REAL(T_4I, OGL_glViewport)(x, y, w, h); }
-static void WINAPI y_glClear(GLenum m) { once(); fb_begin(!REAL(T_IS, OGL_glIsEnabled)(0x0C11)); { DWORD t0 = GetTickCount(); REAL(T_E, OGL_glClear)(m & 0x4500); slow("clear", t0, m, 0); } }
-static struct { BYTE bl, sc, dither; GLenum f[4]; int box[4]; float cc[4]; BYTE cm[4]; } x_st = { 0, 0, 1, { 1, 0, 1, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 1, 1, 1, 1 } };         /* what is handed on to the driver, to say it again to another context */
-static void WINAPI y_glEnable(GLenum c) { if (c == 0x0BE2) x_st.bl = 1; else if (c == 0x0C11) x_st.sc = 1; if (c == 0x0BE2 || c == 0x0C11 || c == 0x0B90 || c == 0x0B71 || c == 0x0B44 || c == 0x0BD0) REAL(T_E, OGL_glEnable)(c); }
-static void WINAPI y_glDisable(GLenum c) { if (c == 0x0BE2) x_st.bl = 0; else if (c == 0x0C11) x_st.sc = 0; if (c == 0x0BE2 || c == 0x0C11 || c == 0x0B90 || c == 0x0B71 || c == 0x0B44 || c == 0x0BD0) REAL(T_E, OGL_glDisable)(c); }
+static void WINAPI y_glViewport(int x, int y, int w, int h) { x_vp[0] = x; x_vp[1] = y; x_vp[2] = w; x_vp[3] = h; vs(); }
+static void WINAPI y_glClear(GLenum m) { once(); if (!x_cur_fb && x_dir && !x_comp) {                         /* only round the picture that is there already */
+        int W, H, k; x_windrawn = 1; if (x_st.sc) return; winsize(&W, &H); REAL(T_E, OGL_glEnable)(0x0C11);
+        for (k = 0; k < 4; k++) { int a = k == 1 ? x_R[2] : 0, b = k == 3 ? x_R[3] : k == 2 ? 0 : x_R[1], c = k == 0 ? x_R[0] : W, d = k == 2 ? x_R[1] : k == 3 ? H : x_R[3]; if (c > a && d > b) { REAL(T_4I, OGL_glScissor)(a, b, c - a, d - b); REAL(T_E, OGL_glClear)(m & 0x4500); } }
+        vs(); return; }
+    fb_begin(!x_st.sc); if (x_fbdrawn == 2) return; { DWORD t0 = GetTickCount(); REAL(T_E, OGL_glClear)(m & 0x4500); slow("clear", t0, m, 0); } }
+static void WINAPI y_glEnable(GLenum c) { if (c == 0x0BE2) x_st.bl = 1; else if (c == 0x0C11) { x_st.sc = 1; if (x_cur_fb) { vs(); return; } } if (c == 0x0BE2 || c == 0x0C11 || c == 0x0B90 || c == 0x0B71 || c == 0x0B44 || c == 0x0BD0) REAL(T_E, OGL_glEnable)(c); }
+static void WINAPI y_glDisable(GLenum c) { if (c == 0x0BE2) x_st.bl = 0; else if (c == 0x0C11) { x_st.sc = 0; if (x_cur_fb) { vs(); return; } } if (c == 0x0BE2 || c == 0x0C11 || c == 0x0B90 || c == 0x0B71 || c == 0x0B44 || c == 0x0BD0) REAL(T_E, OGL_glDisable)(c); }
 static void WINAPI y_glBlendFuncSeparate(GLenum a, GLenum b, GLenum c, GLenum d) { typedef void (WINAPI *T)(GLenum, GLenum); procs(); x_st.f[0] = a; x_st.f[1] = b; x_st.f[2] = c; x_st.f[3] = d; if (r_bfs && (a != c || b != d)) r_bfs(a, b, c, d); else REAL(T, OGL_glBlendFunc)(a, b); }
 static void WINAPI y_glBlendFunc(GLenum a, GLenum b) { y_glBlendFuncSeparate(a, b, a, b); }
-static void WINAPI y_glScissor(int x, int y, int w, int h) { x_st.box[0] = x; x_st.box[1] = y; x_st.box[2] = w; x_st.box[3] = h; REAL(T_4I, OGL_glScissor)(x, y, w, h); }
+static void WINAPI y_glScissor(int x, int y, int w, int h) { x_st.box[0] = x; x_st.box[1] = y; x_st.box[2] = w; x_st.box[3] = h; vs(); }
 static void WINAPI y_glClearColor(float a, float b, float c, float d) { x_st.cc[0] = a; x_st.cc[1] = b; x_st.cc[2] = c; x_st.cc[3] = d; REAL(void (WINAPI *)(float, float, float, float), OGL_glClearColor)(a, b, c, d); }
 static void WINAPI y_glColorMask(BYTE a, BYTE b, BYTE c, BYTE d) { x_st.cm[0] = a; x_st.cm[1] = b; x_st.cm[2] = c; x_st.cm[3] = d; REAL(void (WINAPI *)(BYTE, BYTE, BYTE, BYTE), OGL_glColorMask)(a, b, c, d); }
 /* ---- one context of the driver for each window
@@ -778,9 +832,9 @@ static struct { HWND w; HGLRC of, rc; unsigned fs[2]; } x_rc[24]; static int x_r
 static void restate(void)
 {
     int k; for (k = 0; k < 4; k++) { x_on[k] = -1; x_real[k] = 0; } x_unow = -1; x_env = 0; x_fson = -1; x_init_done = 0; once();
-    REAL(T_E, OGL_glDisable)(0x8920); x_fson = 0; if (x_st.bl) REAL(T_E, OGL_glEnable)(0x0BE2); else REAL(T_E, OGL_glDisable)(0x0BE2); if (x_st.sc) REAL(T_E, OGL_glEnable)(0x0C11); else REAL(T_E, OGL_glDisable)(0x0C11);
-    y_glBlendFuncSeparate(x_st.f[0], x_st.f[1], x_st.f[2], x_st.f[3]); if (x_st.box[2]) y_glScissor(x_st.box[0], x_st.box[1], x_st.box[2], x_st.box[3]); y_glClearColor(x_st.cc[0], x_st.cc[1], x_st.cc[2], x_st.cc[3]); y_glColorMask(x_st.cm[0], x_st.cm[1], x_st.cm[2], x_st.cm[3]);
-    if (x_vp[2]) REAL(T_4I, OGL_glViewport)(x_vp[0], x_vp[1], x_vp[2], x_vp[3]);
+    REAL(T_E, OGL_glDisable)(0x8920); x_fson = 0; if (x_st.bl) REAL(T_E, OGL_glEnable)(0x0BE2); else REAL(T_E, OGL_glDisable)(0x0BE2); 
+    y_glBlendFuncSeparate(x_st.f[0], x_st.f[1], x_st.f[2], x_st.f[3]); y_glClearColor(x_st.cc[0], x_st.cc[1], x_st.cc[2], x_st.cc[3]); y_glColorMask(x_st.cm[0], x_st.cm[1], x_st.cm[2], x_st.cm[3]);
+    vs();
     { X_PS ps = REAL(X_PS, OGL_glPixelStorei); ps(0x0CF5, x_upack[0]); ps(0x0CF2, x_upack[1]); ps(0x0CF3, x_upack[2]); ps(0x0CF4, x_upack[3]); }
 }
 static BOOL WINAPI y_wglMakeCurrent(HDC dc, HGLRC rc)
@@ -810,7 +864,7 @@ static BOOL WINAPI y_wglDeleteContext(HGLRC rc) { typedef BOOL (WINAPI *T_DEL)(H
 static void WINAPI y_glDrawBuffer(GLenum b) { (void)b; } static void WINAPI y_glDrawBuffers(int n, const GLenum *b) { (void)n; (void)b; }
 
 /* ------------------------------------------------------------------ queries, fences, limits */
-static void *WINAPI y_glFenceSync(GLenum c, unsigned f) { (void)c; (void)f; if (!x_cur_fb) x_windrawn = 0; return (void *)1; }
+static void *WINAPI y_glFenceSync(GLenum c, unsigned f) { (void)c; (void)f; { static int bad; bad = x_ms > 400 ? bad + 1 : 0; x_ms = 0; if (bad >= 4 && !x_nofx) { x_nofx = 1; lputs("gl32: framebuffers take over 0.4 s per picture: left out from now on\r\n"); } } x_windrawn = 0; x_dir = 0; x_comp = 0; x_sv.w = 0; vs(); return (void *)1; }
 static GLenum WINAPI y_glClientWaitSync(void *s, unsigned f, unsigned __int64 t) { (void)s; (void)f; (void)t; return 0x911A; }
 static void WINAPI y_glWaitSync(void *s, unsigned f, unsigned __int64 t) { (void)s; (void)f; (void)t; }
 static void WINAPI y_glGetSynciv(void *s, GLenum p, int n, int *l, int *v) { (void)s; if (n > 0 && v) *v = p == 0x9114 ? 0x9119 : p == 0x9112 ? 0x9116 : 0; if (l) *l = 1; }
