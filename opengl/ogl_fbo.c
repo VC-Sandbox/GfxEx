@@ -147,7 +147,7 @@ static void dir_flush(void)
     }
 }
 /* does SwapBuffers keep the back buffer's picture? Eight pixels before and after; until three frames said yes the copy is made as well */
-static DWORD g_spx[8]; static int g_smp, g_same, g_ndir;
+static DWORD g_spx[8]; static int g_smp, g_same;
 static void dir_sample(DWORD *o)
 {
     typedef void (WINAPI *T)(int, int, int, int, GLenum, GLenum, void *); int i, ps[8], w = g_fb[g_smp].w, h = g_fb[g_smp].h; DWORD d;
@@ -165,7 +165,7 @@ static void dir_mark(int f)
 }
 static void dir_shown(int f)                    /* the picture is the window's now; SwapBuffers comes next */
 {
-    if (g_keep < 0 || !(++g_ndir & 63)) { if (g_keep < 0) { if (g_fb[f].stale) fb_copy(f); dir_mark(f); } g_smp = f; dir_sample(g_spx); } else g_smp = 0;
+    if (g_keep < 0) { { if (g_fb[f].stale) fb_copy(f); dir_mark(f); } g_smp = f; dir_sample(g_spx); } else g_smp = 0;
 }
 static int dir_kept(int f)                      /* back at framebuffer f: is its picture still in the back buffer? */
 {
@@ -174,10 +174,10 @@ static int dir_kept(int f)                      /* back at framebuffer f: is its
     if (g_smp != f) { g_smp = 0; return 0; }
     dir_sample(n); g_smp = 0;
     for (i = 0; i < 8; i++) { if (n[i] != g_spx[i]) eq = 0; for (j = 0; j < i && n[j] != n[i]; j++) ; if (j == i) k++; }
-    if (!eq) {                                  /* one difference (another window in front, say) starts the measuring again; a driver that never keeps it ends it */
-        static int miss; int last = g_keep > 0; lprintf("direct drawing: the picture changed at SwapBuffers (%d), first at pixel %d: %06lx, was %06lx\r\n", miss + 1, (n[0] == g_spx[0]) + (n[0] == g_spx[0] && n[1] == g_spx[1]), n[0], g_spx[0]);
+    if (!eq) {                                  /* one difference (another window in front, say) starts the count again; a driver that never keeps it ends it */
+        static int miss; lprintf("direct drawing: the picture changed at SwapBuffers (%d), first at pixel %d: %06lx, was %06lx\r\n", miss + 1, (n[0] == g_spx[0]) + (n[0] == g_spx[0] && n[1] == g_spx[1]), n[0], g_spx[0]);
         g_same = 0; g_keep = ++miss >= 24 ? 0 : -1; if (!g_keep) lputs("direct drawing: off, back to copies\r\n");
-        return last;                            /* after a good time the picture is taken as it is: the texture is older */
+        return 0;
     }
     if (g_keep < 0 && k >= 3 && ++g_same >= 3) { g_keep = 1; lputs("direct drawing: on, the back buffer keeps its picture\r\n"); }
     return g_keep > 0;
@@ -361,10 +361,26 @@ static void pad_edges(int t, int x, int y, int w, int h, GLenum fmt, GLenum type
     if (u) { ps(0x0CF3, sr + h - 1); if (r) REAL(P_TS2, OGL_glTexSubImage2D)(GLT_TEXTURE_2D, 0, tw, th, 1, 1, fmt, type, px); ps(0x0CF4, sp); REAL(P_TS2, OGL_glTexSubImage2D)(GLT_TEXTURE_2D, 0, x, th, w, 1, fmt, type, px); }
     ps(0x0CF2, rl); ps(0x0CF3, sr); ps(0x0CF4, sp);
 }
+/* Small pieces of GL_RGBA bytes (Minecraft 1.13+ sends its animated textures so, some 150 a frame) go to the driver as GL_BGRA 8_8_8_8_REV, the chip's own
+ * order and what Minecraft 1.12 sends. Returns the pixels, tightly packed, and the program's unpack settings in o; NULL: send them as they are */
+static DWORD g_swz[64 * 64];
+static const void *swizzle(int w, int h, GLenum fmt, GLenum type, const void *px, int *o)
+{
+    typedef void (WINAPI *T)(GLenum, int); T ps; int i, x, y, rl; const BYTE *b; DWORD *q = g_swz;
+    if (g_fbo <= 0 || !px || fmt != 0x1908 || type != 0x1401 || w <= 0 || h <= 0 || w > 64 || h > 64) return NULL;
+    for (i = 0; i < 4; i++) { o[i] = i == 3 ? 4 : 0; REAL(P_IV, OGL_glGetIntegerv)(PSTORE[4 + i], &o[i]); }
+    rl = (o[0] > 0 ? o[0] : w) * 4; if (o[3] == 8 && rl & 4) rl += 4;
+    b = (const BYTE *)px + o[1] * rl + o[2] * 4;
+    for (y = 0; y < h; y++, b += rl) for (x = 0; x < w; x++) { DWORD v = ((const DWORD *)b)[x]; *q++ = (v & 0xFF00FF00) | (v >> 16 & 0xFF) | (v & 0xFF) << 16; }
+    ps = REAL(T, OGL_glPixelStorei); for (i = 0; i < 3; i++) if (o[i]) ps(PSTORE[4 + i], 0);
+    if (o[3] != 4) ps(PSTORE[7], 4);
+    return g_swz;
+}
+static void swizzled(const int *o) { typedef void (WINAPI *T)(GLenum, int); T ps = REAL(T, OGL_glPixelStorei); int i; for (i = 0; i < 4; i++) if (o[i] != (i == 3 ? 4 : 0)) ps(PSTORE[4 + i], o[i]); }
 void WINAPI glTexSubImage2D(GLenum tgt, int lvl, int x, int y, int w, int h, GLenum fmt, GLenum type, const void *px)
 {
     int t = 0; if (g_held && g_unit < 8 && g_bound[g_unit] == g_fb[g_held].tex) dir_flush();
-    REAL(P_TS2, OGL_glTexSubImage2D)(tgt, lvl, x, y, w, h, fmt, type, px);
+    { int o[4]; const void *q = swizzle(w, h, fmt, type, px, o); if (q) { REAL(P_TS2, OGL_glTexSubImage2D)(tgt, lvl, x, y, w, h, 0x80E1, 0x8367, q); swizzled(o); } else REAL(P_TS2, OGL_glTexSubImage2D)(tgt, lvl, x, y, w, h, fmt, type, px); }
     if (!g_npot_any || tgt != GLT_TEXTURE_2D || lvl) return;
     REAL(P_IV, OGL_glGetIntegerv)(0x8069, &t); if (t > 0 && t < TX_MAX && g_tx[t].w) pad_edges(t, x, y, w, h, fmt, type, px);
 }

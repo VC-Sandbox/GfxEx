@@ -57,6 +57,16 @@ int main(int c, char **v)
     fclear(f, 0xFFFFFF); bindf(0x8D40, 0); wclear(0); show(t, W, H, 0xFF0000FF); ck("tinted", 50, 50, 0x0000FF); SWAP();
     t2 = mk(W, H, &f2); fclear(f, 0x337755); rect(0, 0, 20, 20, 0x010203); fclear(f2, 0x909090); show(t, W / 2, H, 0xFFFFFFFF); ck("second framebuffer: first one's picture", 40, 40, 0x337755); ck("second framebuffer: its own", W - 5, 40, 0x909090); bindf(0x8D40, 0); wclear(0); show(t2, W, H, 0xFFFFFFFF); ck("second framebuffer shown", W - 5, 40, 0x909090); SWAP();
     bindf(0x8D40, f); ck("the first one again", 10, H - 1 - 10, 0x010203); ck("the first one again, background", 60, 60, 0x337755);
+    {   /* a small piece out of a larger picture, bytes in the order R G B A, as the game sends its animated textures */
+        static unsigned big[64 * 40]; unsigned ts; int x, y; for (y = 0; y < 40; y++) for (x = 0; x < 64; x++) big[y * 64 + x] = 0xFF000000 | 0x20 << 16 | (y * 6) << 8 | x * 4;
+        g(glGenTextures)(1, &ts); g(glBindTexture)(GL_TEXTURE_2D, ts); g(glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); g(glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST); g(glTexImage2D)(GL_TEXTURE_2D, 0, GL_RGBA8, W < 256 ? 256 : W, 128, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        g(glPixelStorei)(0x0CF2, 64); g(glPixelStorei)(0x0CF3, 8); g(glPixelStorei)(0x0CF4, 32); g(glPixelStorei)(0x0CF5, 4); g(glTexSubImage2D)(GL_TEXTURE_2D, 0, 16, 32, 16, 16, GL_RGBA, GL_UNSIGNED_BYTE, big);
+        { int k[3]; g(glGetIntegerv)(0x0CF2, &k[0]); g(glGetIntegerv)(0x0CF3, &k[1]); g(glGetIntegerv)(0x0CF4, &k[2]); all++; i = k[0] == 64 && k[1] == 8 && k[2] == 32; if (!i) bad++; fprintf(o, "%s unpack settings kept %d %d %d\n", i ? "PASS" : "FAIL", k[0], k[1], k[2]); }
+        g(glPixelStorei)(0x0CF2, 0); g(glPixelStorei)(0x0CF3, 0); g(glPixelStorei)(0x0CF4, 0);
+        bindf(0x8D40, 0); wclear(0); g(glViewport)(0, 0, W, H); g(glMatrixMode)(GL_PROJECTION); g(glLoadIdentity)(); g(glMatrixMode)(GL_MODELVIEW); g(glLoadIdentity)(); g(glEnable)(GL_TEXTURE_2D); g(glColor4f)(1, 1, 1, 1); g(glTexEnvi)(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+        g(glBegin)(GL_QUADS); g(glTexCoord2f)(16 / 256.f, 32 / 128.f); g(glVertex2f)(-1, -1); g(glTexCoord2f)(32 / 256.f, 32 / 128.f); g(glVertex2f)(-1 + 2 * 160.f / W, -1); g(glTexCoord2f)(32 / 256.f, 48 / 128.f); g(glVertex2f)(-1 + 2 * 160.f / W, -1 + 2 * 112.f / H); g(glTexCoord2f)(16 / 256.f, 48 / 128.f); g(glVertex2f)(-1, -1 + 2 * 112.f / H); g(glEnd)();
+        ck("small piece, first pixel", 5, 3, 0x20 << 16 | (8 * 6) << 8 | 32 * 4); ck("small piece, last pixel", 155, 108, 0x20 << 16 | (23 * 6) << 8 | 47 * 4); ck("small piece, column 3 row 9", 35, 66, 0x20 << 16 | (17 * 6) << 8 | 35 * 4); g(glBindTexture)(GL_TEXTURE_2D, 0); g(glDeleteTextures)(1, &ts);
+    }
     bindf(0x8D40, 0); wclear(0x998877); g(glDeleteTextures)(1, &t); delf(1, &f); ck("texture deleted, window cleared", 50, 50, 0x998877); SWAP();
     fprintf(o, "done, %d of %d failed\n", bad, all); fclose(o); G(BOOL (WINAPI *)(HDC, HGLRC), wglMakeCurrent)(0, 0); G(BOOL (WINAPI *)(HGLRC), wglDeleteContext)(rc); ReleaseDC(w, dc); DestroyWindow(w); return bad != 0;
 }
