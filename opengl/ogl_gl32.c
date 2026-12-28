@@ -57,8 +57,8 @@ static int typ(const char *w, BYTE *n, BYTE *c)
     int i; for (i = 0; i < (int)(sizeof T / sizeof T[0]); i++) if (!lstrcmpA(w, T[i].w)) { *n = T[i].n; *c = T[i].c; return 1; }
     return 0;
 }
-static const char *const FN[] = { "texture", "texture2D", "clamp", "max", "min", "length", "dot", "mix", "abs", "sqrt", "floor", "fract", "step", "smoothstep", "sign", "inversesqrt", "normalize", "distance", "mod", "saturate", "ceil", "pow", "fwidth", "dFdx", "dFdy", "exp2" };
-enum { F_TEX, F_TEX2, F_CLAMP, F_MAX, F_MIN, F_LEN, F_DOT, F_MIX, F_ABS, F_SQRT, F_FLOOR, F_FRACT, F_STEP, F_SMOOTH, F_SIGN, F_ISQRT, F_NORM, F_DIST, F_MOD, F_SAT, F_CEIL, F_POW, F_FWIDTH, F_DFDX, F_DFDY, F_EXP2, F_N };
+static const char *const FN[] = { "texture", "texture2D", "clamp", "max", "min", "length", "dot", "mix", "abs", "sqrt", "floor", "fract", "step", "smoothstep", "sign", "inversesqrt", "normalize", "distance", "mod", "saturate", "ceil", "pow", "fwidth", "dFdx", "dFdy", "exp2", "lessThan", "greaterThan", "lessThanEqual", "greaterThanEqual", "equal", "notEqual", "any", "all", "not", "transpose" };
+enum { F_TEX, F_TEX2, F_CLAMP, F_MAX, F_MIN, F_LEN, F_DOT, F_MIX, F_ABS, F_SQRT, F_FLOOR, F_FRACT, F_STEP, F_SMOOTH, F_SIGN, F_ISQRT, F_NORM, F_DIST, F_MOD, F_SAT, F_CEIL, F_POW, F_FWIDTH, F_DFDX, F_DFDY, F_EXP2, F_LT, F_GT, F_LE, F_GE, F_EQ, F_NE, F_ANY, F_ALL, F_NOT, F_TRANS, F_N };
 static int vfind(CODE *c, const char *n) { int i; for (i = c->nv - 1; i >= 0; i--) if (!lstrcmpA(c->v[i].n, n)) return i; return -1; }
 static int vnew(CODE *c, const char *n, int cn, int cc, int kind, int cnt)
 {
@@ -207,6 +207,9 @@ static void ev(CODE *c, int i, EVC *e, VAL *o)
         case F_FLOOR: EACH(floor_f(X)); case F_CEIL: EACH(-floor_f(-X)); case F_FRACT: EACH(X - floor_f(X)); case F_MOD: EACH(Y != 0 ? X - Y * floor_f(X / Y) : 0);
         case F_STEP: EACH(Y < X ? 0 : 1); case F_SIGN: EACH(X > 0 ? 1 : X < 0 ? -1 : 0);
         case F_SMOOTH: EACH((Z = Y == X ? (Z < X ? 0 : 1) : (Z - X) / (Y - X), Z = Z < 0 ? 0 : Z > 1 ? 1 : Z, Z * Z * (3 - 2 * Z)));
+        case F_LT: EACH(X < Y); case F_GT: EACH(X > Y); case F_LE: EACH(X <= Y); case F_GE: EACH(X >= Y); case F_EQ: EACH(X == Y); case F_NE: EACH(X != Y); case F_NOT: EACH(X == 0);
+        case F_ANY: case F_ALL: { int q = 0; for (k = 0; k < n; k++) q += g[0].f[k] != 0; o->n = 1; o->f[0] = d->a == F_ANY ? q > 0 : q == n; return; }
+        case F_TRANS: { int R = g[0].n / g[0].c, x, y; o->c = R; for (x = 0; x < g[0].c; x++) for (y = 0; y < R; y++) o->f[y * g[0].c + x] = g[0].f[x * R + y]; return; }
         case F_FWIDTH: case F_DFDX: case F_DFDY: EACH(1);
         case F_LEN: case F_DOT: case F_DIST: case F_NORM: { float t = 0; for (k = 0; k < n; k++) { float X = g[0].f[k], Y = d->a == F_DOT ? g[1].f[k] : d->a == F_DIST ? (X -= g[1].f[k], X) : X; t += X * Y; } if (d->a != F_DOT) t = t > 0 ? sqrt_f(t) : 0; if (d->a == F_NORM) { EACH(t > 0 ? X / t : 0); } o->n = 1; o->f[0] = t; return; }
         default: EACH(X);
@@ -632,7 +635,15 @@ static void WINAPI y_glDrawRangeElements(GLenum mode, unsigned a, unsigned b, in
 static void fb_begin(int clear)
 {
     unsigned t; typedef void (WINAPI *TA)(unsigned); typedef void (WINAPI *TV)(void); typedef void (WINAPI *T2)(float, float);
-    if (!x_cur_fb) { x_windrawn = 1; return; }
+    if (!x_cur_fb) {
+        /* ATI's Windows 98 driver answers the first swap after a change of the window's size with "failed", and ANGLE (which swaps through
+         * GDI, not through this layer) then gives the context up. So that swap is made here, before the new picture. */
+        if (!x_windrawn) {
+            typedef HDC (WINAPI *T_DC)(void); static HWND lw; static LONG w0, h0; static LONG nl; RECT q; HWND w = WindowFromDC(REAL(T_DC, OGL_wglGetCurrentDC)());
+            if (w && GetClientRect(w, &q)) { if (w == lw && (q.right != w0 || q.bottom != h0)) { BOOL k = REAL(BOOL (WINAPI *)(HDC), OGL_wglSwapBuffers)(REAL(T_DC, OGL_wglGetCurrentDC)()); if (InterlockedIncrement(&nl) <= 40) lprintf("gl32: window now %ldx%ld, swap of our own: %d\r\n", q.right, q.bottom, k); } lw = w; w0 = q.right; h0 = q.bottom; }
+        }
+        x_windrawn = 1; return;
+    }
     if (x_fbdrawn) return;
     x_fbdrawn = 1; t = x_fb[x_cur_fb].tex; if (x_windrawn) XW("gl32: framebuffer %u used while the window's picture is being drawn\r\n", x_cur_fb);
     if (clear || !t || t >= GX_TEX || !x_tx[t].w) return;

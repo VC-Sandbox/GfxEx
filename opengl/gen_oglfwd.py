@@ -16,7 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 WRAPPED = {
     "glGetString", "wglGetProcAddress", "wglCreateContext", "wglCreateLayerContext", "wglMakeCurrent",
-    "wglDeleteContext", "wglChoosePixelFormat", "wglSetPixelFormat", "wglDescribePixelFormat", "wglShareLists",
+    "wglSwapBuffers", "wglDeleteContext", "wglChoosePixelFormat", "wglSetPixelFormat", "wglDescribePixelFormat", "wglShareLists",
     "glClear", "glTexParameteri", "glTexParameterf", "glTexParameteriv", "glTexParameterfv", "glDeleteTextures",
     "glBindTexture", "glTexImage2D", "glDrawArrays", "glDrawElements", "glCallList", "glCallLists", "glBegin", "glEnd", "glGetIntegerv",
     "glGetTexImage", "glTexSubImage2D", "glReadPixels", "glCopyTexSubImage2D", "glCopyTexImage2D", "glGetTexLevelParameteriv", "glGetTexLevelParameterfv",

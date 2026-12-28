@@ -373,6 +373,17 @@ void WINAPI glDeleteTextures(int n, const unsigned *ids)
 
 #include "ogl_gl32.c"
 
+/* ATI's Windows 98 driver answers the first swap after the window's size has changed with "failed"; ANGLE takes that as a lost context
+ * and its program rebuilds everything. So: once more, and never "failed" for ANGLE. */
+BOOL WINAPI wglSwapBuffers(HDC dc)
+{
+    typedef BOOL (WINAPI *T)(HDC); BOOL r = REAL(T, OGL_wglSwapBuffers)(dc); static LONG n;
+    if (r || g_gl32 <= 0) return r;
+    r = REAL(T, OGL_wglSwapBuffers)(dc);
+    if (InterlockedIncrement(&n) <= 20) lprintf("wglSwapBuffers failed (error %lu), again: %d\r\n", GetLastError(), r);
+    return TRUE;
+}
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 {
     (void)res;
