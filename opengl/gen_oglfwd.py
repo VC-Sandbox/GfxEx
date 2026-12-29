@@ -59,7 +59,7 @@ def main():
               "    call _ogl_resolve",          # cdecl: returns the real address (or a safe stub) in eax
               "    addl $4, %esp",
               "    jmp *%eax"]
-    d = ["LIBRARY gfxogl.dll", "EXPORTS"] + ["    %s" % n for n in names] + ["    GfxExEnding"]
+    d = ["LIBRARY gfxogl.dll", "EXPORTS"] + ["    %s" % n for n in names] + ["    GfxExEnding", "    GfxExShowing", "    GfxExShow"]
 
     open(os.path.join(HERE, "ogl_names.h"), "w").write("\n".join(h) + "\n")
     open(os.path.join(HERE, "ogl_thunks.S"), "w").write("\n".join(s) + "\n")

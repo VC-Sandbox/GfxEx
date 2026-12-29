@@ -91,6 +91,28 @@ The driver gets no thread notices after that (it faults on them). Measured: 0 to
 KernelEx-NG also calls it when another program ends this one. Chromium's crash handler does that with a crashed browser: 22 of 25 MB stayed lost,
 now nothing (crashed on purpose 4 times, with a film playing and paused). Ending a program with Ctrl+Alt+Del is not covered.
 
+## Menus and bubbles: drawn in a hidden window, shown with GDI (2026-12-29)
+
+ATI's Windows 98 driver has room for ten windows in a process and forgets one only when it is destroyed by a thread that has had a context on. A browser makes
+and destroys its menus on another thread than the one that draws. From the tenth menu on the driver drew with the processor (29 ms for a clear instead of
+0.6), wrong, and in the end faulted in SwapBuffers. `tools/glmanyw.c` shows it, and that nothing the drawing thread does helps. Making the driver watch the other
+thread does help, but then the two threads wait for each other inside the driver after a while.
+
+So the driver never gets to know those windows (popups without a sizing frame, up to 512x800). They are drawn in the lower left corner of the window that ANGLE
+keeps hidden (made 512x800 instead of the default size, which took up to 6 of the card's 25 MB), read back and put on the screen with GDI: about 8 ms for 342x363,
+and they seldom change. The host has to call the layer around the program's SwapBuffers, which goes to GDI and past the layer: `GfxExShowing(HDC)` before it, then
+`BOOL GfxExShow(HDC)`; TRUE means the picture is on the screen and SwapBuffers must not be called. KernelEx-NG does that after build 221; with an older one these windows
+get buffers of their own, as before, and the limit is there. Checked with Chromium 159: a bubble and a menu opened in turn, 45 times each, every picture the same.
+
+Two more things of this driver:
+
+- A framebuffer is drawn in the back buffer of the window that is on. Chromium starts one before it goes to another window; it is now finished before the change.
+  Before, the first window's picture was put back in the second (page text in a bubble).
+- The driver takes a lock of its own in its DllMain for every new thread, under the loader's lock, while the drawing thread inside the driver holds the one and wants the
+  other: the browser hung at its start now and then. ANGLE's programs draw on one thread, so the driver gets no notices of new threads any more.
+
+`tools/glread.c`: a glReadPixels of a single pixel may return the result of the read before (1.8 %); whole windows never did. Small ones are read twice.
+
 ## Covered windows: only the changed part is shown (2026-12-29)
 
 ATI's Windows 98 driver (Radeon 9000) puts the whole picture on the screen once for every rectangle of the window's visible part. `tools/glcover.c`,

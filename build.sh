@@ -41,4 +41,6 @@ $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -Wno-misleading-in
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -mwindows -o build/GLSLTEST.EXE tools/glsltest.c -lgdi32 -luser32
 $CC -O2 -march=i586 -Wall -Wno-format -mwindows -o build/GLKILL.EXE tools/glkill.c -lopengl32 -lgdi32
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -mwindows -o build/GLCOVER.EXE tools/glcover.c -lopengl32 -lgdi32
+$CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -mwindows -o build/GLMANYW.EXE tools/glmanyw.c -lopengl32 -lgdi32
+$CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -mwindows -o build/GLREAD.EXE tools/glread.c -lopengl32 -lgdi32
 echo "build/GLCAPS.EXE build/D3D9CAPS.EXE build/GLBENCH.EXE build/gfxd3d9.dll build/SHDIS.EXE"

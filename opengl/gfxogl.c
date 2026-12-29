@@ -124,10 +124,21 @@ int WINAPI wglChoosePixelFormat(HDC dc, const PIXELFORMATDESCRIPTOR *d)
     log_pfd("wglChoosePixelFormat request", r, d);
     return r;
 }
+/* ATI's Windows 98 driver takes a lock of its own in its DllMain for every new thread. Windows holds the loader lock then; the drawing thread, inside the
+ * driver while it sets a context up, holds the driver's lock and asks for the loader's: both wait for ever, and the browser never opens a window
+ * (thread dump of Chromium 159, 2026-12-29). Only one thread of ANGLE's programs draws, the one that loads the driver: no notices of new threads. */
+static HMODULE vendor(void); static int angle_host(void);
+static void no_thread_notices(void)
+{
+    static LONG done; HMODULE d;
+    if (done || !win9x() || !angle_host() || !(d = vendor()) || InterlockedExchange(&done, 1)) return;
+    lprintf("driver %08lx: no notices of new threads: %d\r\n", (DWORD)(ULONG_PTR)d, DisableThreadLibraryCalls(d));
+}
 BOOL WINAPI wglSetPixelFormat(HDC dc, int fmt, const PIXELFORMATDESCRIPTOR *d)
 {
     typedef BOOL (WINAPI *T)(HDC, int, const PIXELFORMATDESCRIPTOR *);
     BOOL r = REAL(T, OGL_wglSetPixelFormat)(dc, fmt, d);
+    no_thread_notices();
     lprintf("wglSetPixelFormat(dc %08lx, format %d) -> %d\r\n", (DWORD)(ULONG_PTR)dc, fmt, r);
     return r;
 }
@@ -136,6 +147,7 @@ int WINAPI wglDescribePixelFormat(HDC dc, int fmt, UINT cb, PIXELFORMATDESCRIPTO
     typedef int (WINAPI *T)(HDC, int, UINT, PIXELFORMATDESCRIPTOR *);
     static LONG n;
     int r = REAL(T, OGL_wglDescribePixelFormat)(dc, fmt, cb, d);
+    no_thread_notices();
     if (InterlockedIncrement(&n) <= 64 && d && cb >= sizeof(*d) && r) log_pfd("wglDescribePixelFormat", fmt, d);
     else if (n == 65) lputs("wglDescribePixelFormat: more calls not logged\r\n");
     return r;
@@ -171,6 +183,7 @@ HGLRC WINAPI wglCreateContext(HDC dc)
 {
     typedef HGLRC (WINAPI *T)(HDC);
     HGLRC r = REAL(T, OGL_wglCreateContext)(dc);
+    no_thread_notices();
     if (r) cx_note(r, 1);
     lprintf("wglCreateContext(dc %08lx) -> %08lx (thread %08lx)\r\n", (DWORD)(ULONG_PTR)dc, (DWORD)(ULONG_PTR)r, GetCurrentThreadId());
     return r;
@@ -463,13 +476,17 @@ static int inside(HANDLE h, HMODULE d)
 /* every other thread with a context current, stopped outside the driver: 1. Not possible in time: 0, all running */
 static int hold(DWORD me, HMODULE d, int go_on)
 {
-    int i, bad; DWORD t0 = GetTickCount();
+    static DWORD sp[16]; static int same; CONTEXT c; int k; int i, bad; DWORD t0 = GetTickCount();
     if (go_on) { if (go_on == 2) g_stop = 0; for (i = 0; i < 16; i++) if (g_cur[i].tid && g_cur[i].tid != me && g_cur[i].h) ResumeThread(g_cur[i].h); return 0; }
     InterlockedExchange(&g_stop, (LONG)me);
     for (;;) {
         for (i = bad = 0; i < 16; i++) if (g_cur[i].tid && g_cur[i].tid != me) if (!g_cur[i].h || SuspendThread(g_cur[i].h) == 0xFFFFFFFF) bad = 2;
         for (i = 0; i < 16 && !bad; i++) if (g_cur[i].tid && g_cur[i].tid != me && !g_cur[i].parked && inside(g_cur[i].h, d)) bad = 1;
         if (!bad) return 1;
+        /* a thread that crashed inside the driver stands there for ever, in the crash handler's wait: the process ends in any case, so go on */
+        for (i = k = 0; i < 16 && bad == 1; i++) if (g_cur[i].tid && g_cur[i].tid != me) { c.ContextFlags = CONTEXT_CONTROL; if (GetThreadContext(g_cur[i].h, &c)) { k |= c.Esp != sp[i]; sp[i] = c.Esp; } }
+        same = bad == 1 && !k ? same + 1 : 0;
+        if (GetTickCount() - t0 > 300 && same > 30) { lputs("ending: a thread stands inside the driver, released all the same\r\n"); return 1; }
         hold(me, d, 1);
         if (bad == 2 || GetTickCount() - t0 > 400) { g_stop = 0; return 0; }
         Sleep(1);
@@ -482,6 +499,7 @@ void WINAPI GfxExEnding(void)
     for (i = 0; i < 16; i++) if (g_cur[i].tid == me) mine = 1; else if (g_cur[i].tid) busy++;
     for (i = 0; i < 48; i++) n += g_mycx[i].rc != NULL;
     if (!n) return;
+    if (g_gl32 > 0 && g_log != INVALID_HANDLE_VALUE) ev_out();
     d = vendor();
     if (busy) {
         if (!d) return;
