@@ -348,7 +348,7 @@ static void WINAPI x_glGenerateMipmap(GLenum tgt)       /* SGIS_generate_mipmap 
 static void WINAPI x_glActiveTexture(GLenum u) { g_unit = u - 0x84C0; if (real_active()) real_active()(u); }
 
 /* ---- wrapped OpenGL 1.1 calls ---- */
-void WINAPI glBindTexture(GLenum tgt, unsigned id) { if (tgt == GLT_TEXTURE_2D && g_unit < 8) g_bound[g_unit] = id; REAL(P_UU, OGL_glBindTexture)(tgt, id); }
+void WINAPI glBindTexture(GLenum tgt, unsigned id) { PARK(); if (tgt == GLT_TEXTURE_2D && g_unit < 8) g_bound[g_unit] = id; REAL(P_UU, OGL_glBindTexture)(tgt, id); }
 /* x, y, w, h of padded texture t were written from px: where that touches the right or upper edge, the edge once more in the padding,
  * so that linear filtering does not mix in what is there */
 static void pad_edges(int t, int x, int y, int w, int h, GLenum fmt, GLenum type, const void *px)

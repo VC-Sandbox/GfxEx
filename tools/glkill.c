@@ -9,7 +9,11 @@
  * k: h, then FreeLibrary on the vendor's driver   l: h, then the driver's own DllMain(DLL_PROCESS_DETACH)
  * m: ExitProcess instead   n: h, then ExitProcess   o: drawing thread stopped, then the driver's DllMain alone
  * With GfxEx's layer next to the program as opengl32.dll:  q: context let go, not deleted, nothing else   p: the same, then GfxExEnding
- * r: the drawing thread itself calls GfxExEnding with its context current   s: GfxExEnding from another thread while drawing goes on (must do nothing)
+ * r: the drawing thread itself calls GfxExEnding with its context current   s: GfxExEnding from another thread while drawing goes on
+ * w: GfxExEnding from another thread, the drawing one waits with its context current   x: nothing of its own; the window process ends it from
+ * outside, after a while (KernelEx-NG asks the process first)
+ * The drawing thread waits with its context still current (Chromium's between two pictures); the other thread then:
+ * t: calls the driver's DllMain alone   u: wglDeleteContext, then the driver's DllMain   v: like u, the drawing thread suspended first
  * Built as a modern program (subsystem 6.0, opengl32 delay-loaded) under KernelEx-NG with OpenGLLayer set, q shows whether KernelEx-NG calls it. */
 #include <windows.h>
 #include <stdio.h>
@@ -33,18 +37,28 @@ static HMODULE icd(void)      /* the module of this process that has the driver 
     CloseHandle(h); return f;
 }
 static void say(void) { FILE *f = fopen(outf,"a"); if (f) { fprintf(f,"   %c: frames %ld, let go %ld,%s\n",mode,frames,stopped,note); fclose(f); } }
+static void mod_of(FILE *f, DWORD a) { MEMORY_BASIC_INFORMATION q; char n[260]; if (VirtualQuery((void *)(ULONG_PTR)a,&q,sizeof q) && q.State == MEM_COMMIT && q.AllocationBase && GetModuleFileName((HMODULE)q.AllocationBase,n,260)) fprintf(f," %s+%lx",strrchr(n,'\\') ? strrchr(n,'\\')+1 : n,a-(DWORD)(ULONG_PTR)q.AllocationBase); }
+static LONG WINAPI fault(EXCEPTION_POINTERS *x)
+{
+    FILE *f = fopen(outf,"a"); DWORD *s = (DWORD *)(ULONG_PTR)x->ContextRecord->Esp; int i;
+    if (f) { fprintf(f,"   %c: FAULT %lx at %lx",mode,x->ExceptionRecord->ExceptionCode,x->ContextRecord->Eip); mod_of(f,x->ContextRecord->Eip); fprintf(f," address %lx, thread %lx, stack:",x->ExceptionRecord->NumberParameters > 1 ? (DWORD)x->ExceptionRecord->ExceptionInformation[1] : 0,GetCurrentThreadId());
+        for (i = 0; i < 200 && !IsBadReadPtr(s+i,4); i++) mod_of(f,s[i]); fprintf(f,"\n"); fclose(f); }
+    TerminateProcess(GetCurrentProcess(),3); return EXCEPTION_EXECUTE_HANDLER;
+}
 static DWORD WINAPI killer(LPVOID p)
 {
     HMODULE d; (void)p; if (mode == 'e') WaitForSingleObject(owner,INFINITE); else while (frames < 40) Sleep(10);
-    if (strchr("pqrs",mode)) {
+    if (strchr("pqrsw",mode)) {
         void (WINAPI *e)(void) = (void (WINAPI *)(void))GetProcAddress(GetModuleHandle("opengl32.dll"),"GfxExEnding"); int i; DWORD t;
-        if (mode != 's') { stop = mode == 'r' ? 3 : 2; for (i = 0; i < 300 && !stopped; i++) Sleep(10); }
+        if (mode != 's') { stop = mode == 'r' ? 3 : mode == 'w' ? 4 : 2; for (i = 0; i < 300 && !stopped; i++) Sleep(10); }
         t = GetTickCount(); if (e && mode != 'q' && mode != 'r') e(); sprintf(note," GfxExEnding %s, %lu ms",e ? "there" : "MISSING",GetTickCount()-t);
         say(); TerminateProcess(GetCurrentProcess(),0); }
+    if (strchr("tuv",mode)) { int i; stop = 4; for (i = 0; i < 300 && !stopped; i++) Sleep(10); Sleep(100); if (mode == 'v') SuspendThread(drawer);
+        if (mode != 't') sprintf(note," delete %d (%lu)",wglDeleteContext(rc),GetLastError()); }
     if (strchr("hkln",mode)) { int i; stop = 1; for (i = 0; i < 300 && !stopped; i++) Sleep(10); }
     if (mode == 'i') sprintf(note," delete %d",wglDeleteContext(rc));
     if (mode == 'k') { d = icd(); if (d) { int n = 0; while (n < 20 && FreeLibrary(d)) { n++; note[0] = 0; if (!icd()) break; } sprintf(note+strlen(note)," freed %d times",n); } }
-    if (mode == 'l' || mode == 'o') { d = icd(); if (mode == 'o') SuspendThread(drawer);
+    if (strchr("lotuv",mode)) { d = icd(); if (mode == 'o') SuspendThread(drawer);
         if (d) { BYTE *b = (BYTE*)d; DWORD e = *(DWORD*)(b + *(DWORD*)(b+0x3C) + 0x28); BOOL k = ((BOOL (WINAPI *)(HMODULE,DWORD,LPVOID))(b+e))(d,DLL_PROCESS_DETACH,(void*)1); sprintf(note+strlen(note)," detach %d",k); } }
     say(); if (mode == 'm' || mode == 'n') ExitProcess(0);
     TerminateProcess(GetCurrentProcess(),0); return 0;
@@ -54,11 +68,12 @@ static int draw(HWND w)
     PIXELFORMATDESCRIPTOR d = { sizeof d, 1, PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER, 0, 32 }; DWORD t0, id; static BYTE px[512*512*4]; GLuint t[4]; int i;
     d.cAlphaBits = 8; d.cDepthBits = 24; d.cStencilBits = 8; dc = GetDC(w); SetPixelFormat(dc,ChoosePixelFormat(dc,&d),&d); rc = wglCreateContext(dc); if (!wglMakeCurrent(dc,rc)) return 9;
     glGenTextures(4,t); for (i = 0; i < 4; i++) { memset(px,i*60+40,sizeof px); glBindTexture(GL_TEXTURE_2D,t[i]); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,512,512,0,GL_RGBA,GL_UNSIGNED_BYTE,px); }
-    glEnable(GL_TEXTURE_2D); if (mode != 'a' && mode != 'b' && mode != 'd' && mode != 'f' && mode != 'g') { DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&drawer,0,FALSE,DUPLICATE_SAME_ACCESS); CloseHandle(CreateThread(0,0,killer,0,0,&id)); }
+    glEnable(GL_TEXTURE_2D); if (mode != 'a' && mode != 'b' && mode != 'd' && mode != 'f' && mode != 'g' && mode != 'x') { DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&drawer,0,FALSE,DUPLICATE_SAME_ACCESS); CloseHandle(CreateThread(0,0,killer,0,0,&id)); }
     for (t0 = GetTickCount(); GetTickCount()-t0 < (mode <= 'b' ? 3000u : 20000u);) {
         for (i = 0; i < 4; i++) { glBindTexture(GL_TEXTURE_2D,t[i]); glBegin(GL_QUADS); glTexCoord2f(0,0); glVertex2f(-1,-1); glTexCoord2f(1,0); glVertex2f(1,-1); glTexCoord2f(1,1); glVertex2f(1,1); glTexCoord2f(0,1); glVertex2f(-1,1); glEnd(); }
         SwapBuffers(dc); frames++;
         if (stop == 3) { void (WINAPI *e)(void) = (void (WINAPI *)(void))GetProcAddress(GetModuleHandle("opengl32.dll"),"GfxExEnding"); if (e) e(); stopped = 1; Sleep(8000); }
+        if (stop == 4) { stopped = 1; Sleep(8000); }
         if (stop == 2) { wglMakeCurrent(0,0); stopped = 1; Sleep(8000); }
         if (stop) { wglMakeCurrent(0,0); wglDeleteContext(rc); stopped = 1; Sleep(8000); } }
     if (mode == 'a') { wglMakeCurrent(0,0); wglDeleteContext(rc); ReleaseDC(w,dc); }
@@ -69,12 +84,12 @@ static void pump(DWORD ms) { MSG m; DWORD t = GetTickCount(); while (GetTickCoun
 static HANDLE go(const char *a) { char s[400], me[260]; STARTUPINFO si = { sizeof si }; PROCESS_INFORMATION pi; GetModuleFileName(0,me,260); sprintf(s,"\"%s\" %s",me,a); if (!CreateProcess(0,s,0,0,TRUE,0,0,0,&si,&pi)) return 0; CloseHandle(pi.hThread); return pi.hProcess; }
 int main(int c, char **v)
 {
-    if (c > 5 && !strcmp(v[1],"-d")) { outf = v[5]; mode = *v[2]; owner = (HANDLE)(ULONG_PTR)strtoul(v[4],0,16); return draw((HWND)(ULONG_PTR)strtoul(v[3],0,16)); }
+    if (c > 5 && !strcmp(v[1],"-d")) { outf = v[5]; mode = *v[2]; owner = (HANDLE)(ULONG_PTR)strtoul(v[4],0,16); SetUnhandledExceptionFilter(fault); return draw((HWND)(ULONG_PTR)strtoul(v[3],0,16)); }
     if (c > 3 && !strcmp(v[1],"-w")) { char a[300]; HANDLE me, h; HWND w = win(); mode = *v[2]; DuplicateHandle(GetCurrentProcess(),GetCurrentProcess(),GetCurrentProcess(),&me,SYNCHRONIZE,TRUE,0);
         sprintf(a,"-d %c %lx %lx %s",mode,(DWORD)(ULONG_PTR)w,(DWORD)(ULONG_PTR)me,v[3]); h = go(a); pump(2500); 
         if (mode == 'e') TerminateProcess(GetCurrentProcess(),1);
         if (mode == 'g') { DestroyWindow(w); pump(100); }
-        if (mode == 'd' || mode == 'f' || mode == 'g') TerminateProcess(h,1);
+        if (mode == 'd' || mode == 'f' || mode == 'g' || mode == 'x') { DWORD t = GetTickCount(); TerminateProcess(h,0x80000003); WaitForSingleObject(h,3000); if (mode == 'x') { FILE *f = fopen(v[3],"a"); if (f) { fprintf(f,"   x: ended from outside, %lu ms\n",GetTickCount()-t); fclose(f); } } }
         if (mode == 'f') TerminateProcess(GetCurrentProcess(),1);
         WaitForSingleObject(h,8000); return 0; }
     { FILE *f = fopen(v[1],"w"); const char *m = c > 2 ? v[2] : "bhklmnoc"; fclose(f); for (; *m; m++) { char a[300]; int k0 = freekb(), k1, k2; HANDLE h; sprintf(a,"-w %c %s",*m,v[1]); h = go(a); Sleep(2000); k1 = freekb(); WaitForSingleObject(h,20000); Sleep(1500); k2 = freekb();

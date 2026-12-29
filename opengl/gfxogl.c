@@ -141,7 +141,14 @@ int WINAPI wglDescribePixelFormat(HDC dc, int fmt, UINT cb, PIXELFORMATDESCRIPTO
     return r;
 }
 /* The program's contexts, and which thread has one current: for GfxExEnding */
-static struct { HGLRC rc; } g_mycx[48]; static struct { DWORD tid; HGLRC rc; } g_cur[16]; static volatile LONG g_ending;
+static struct { HGLRC rc; } g_mycx[48]; static struct { DWORD tid; HGLRC rc; HANDLE h; volatile LONG parked; } g_cur[16]; static volatile LONG g_ending, g_stop;
+/* GfxExEnding wants the drawing threads to stand still outside the driver: a thread that comes by here stops by itself */
+static void park(void)
+{
+    DWORD me = GetCurrentThreadId(); int i;
+    for (i = 0; i < 16; i++) if (g_cur[i].tid == me) { g_cur[i].parked = 1; while (g_stop && g_stop != (LONG)me) Sleep(5); g_cur[i].parked = 0; return; }
+}
+#define PARK() do { if (g_stop) park(); } while (0)
 static void cx_note(HGLRC rc, int add)
 {
     int i; EnterCriticalSection(&g_cs);
@@ -153,7 +160,11 @@ static void cur_note(HGLRC rc)
     DWORD me = GetCurrentThreadId(); int i, f = -1; EnterCriticalSection(&g_cs);
     for (i = 0; i < 16; i++) { if (g_cur[i].tid == me) break; if (!g_cur[i].tid && f < 0) f = i; }
     if (i == 16) i = rc ? f : -1;
-    if (i >= 0) { g_cur[i].tid = rc ? me : 0; g_cur[i].rc = rc; }
+    if (i >= 0) {
+        if (rc && !g_cur[i].tid) { g_cur[i].h = NULL; DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_cur[i].h, 0, FALSE, DUPLICATE_SAME_ACCESS); }
+        if (!rc && g_cur[i].h) { CloseHandle(g_cur[i].h); g_cur[i].h = NULL; }
+        g_cur[i].tid = rc ? me : 0; g_cur[i].rc = rc;
+    }
     LeaveCriticalSection(&g_cs);
 }
 HGLRC WINAPI wglCreateContext(HDC dc)
@@ -399,7 +410,8 @@ void WINAPI glDeleteTextures(int n, const unsigned *ids)
  * and its program rebuilds everything. So: once more, and never "failed" for ANGLE. */
 BOOL WINAPI wglSwapBuffers(HDC dc)
 {
-    typedef BOOL (WINAPI *T)(HDC); BOOL r = REAL(T, OGL_wglSwapBuffers)(dc); static LONG n;
+    typedef BOOL (WINAPI *T)(HDC); BOOL r; static LONG n;
+    PARK(); r = REAL(T, OGL_wglSwapBuffers)(dc);
     if (r || g_gl32 <= 0) return r;
     r = REAL(T, OGL_wglSwapBuffers)(dc);
     if (InterlockedIncrement(&n) <= 20) lprintf("wglSwapBuffers failed (error %lu), again: %d\r\n", GetLastError(), r);
@@ -409,7 +421,10 @@ BOOL WINAPI wglSwapBuffers(HDC dc)
 /* Called by the host (KernelEx-NG) right before a process ends itself with TerminateProcess. Windows 98 then runs no DllMain, and ATI's
  * driver gives the video memory of its contexts back only there: it stays lost until Windows is restarted (tools/glkill.c, Radeon 9000:
  * 5.5 of 5.5 MB lost; contexts deleted: the window buffers still lost; contexts deleted and the driver told: nothing lost). NT frees it itself.
- * Nothing is done while another thread has a context current: it may be inside the driver. The process must end after this call. */
+ * Another thread may have a context current (Chromium's drawing thread always has). Then it is stopped at a moment when it is not inside the
+ * driver, and the driver's DllMain alone gives everything back (glkill t, v). It is looked for up to 400 ms and the DllMain gets 1 s, on a
+ * thread of its own: a stopped thread may hold a lock the driver wants. If that fails the threads go on and nothing is released.
+ * The process must end after this call. */
 static HMODULE vendor(void)
 {
     typedef HANDLE (WINAPI *T_S)(DWORD, DWORD); typedef BOOL (WINAPI *T_M)(HANDLE, MODULEENTRY32 *); HMODULE k = GetModuleHandleA("KERNEL32.DLL"), f = NULL; MODULEENTRY32 m; HANDLE h;
@@ -419,18 +434,76 @@ static HMODULE vendor(void)
     if (a(h, &m)) do if (m.hModule != g_real && m.hModule != g_self && GetProcAddress(m.hModule, "DrvSetContext") && GetProcAddress(m.hModule, "DrvCreateContext")) { f = m.hModule; break; } while (b(h, &m));
     CloseHandle(h); return f;
 }
+static HANDLE g_told;
+static DWORD WINAPI tell_driver(LPVOID p)
+{
+    BYTE *b = (BYTE *)p; DWORD e = *(DWORD *)(b + *(LONG *)(b + 0x3C) + 0x28);
+    DisableThreadLibraryCalls((HMODULE)p);                               /* a thread that ends after this would call the driver again: a crash */
+    if (e) ((BOOL (WINAPI *)(HMODULE, DWORD, LPVOID))(b + e))((HMODULE)p, DLL_PROCESS_DETACH, (LPVOID)1);
+    if (g_told) { SetEvent(g_told); Sleep(INFINITE); }                   /* the helper thread: it ends with the process */
+    return 0;
+}
+static int in_mod(DWORD a, HMODULE m) { BYTE *b = (BYTE *)m; return m && a - (DWORD)(ULONG_PTR)b < *(DWORD *)(b + *(LONG *)(b + 0x3C) + 0x50); }
+/* A stopped thread: is it running this layer, OpenGL or the driver, or something they called? By its EIP and the return addresses on its stack. */
+static int inside(HANDLE h, HMODULE d)
+{
+    CONTEXT c; MEMORY_BASIC_INFORMATION q; DWORD *s, *e, v; BYTE *k;
+    c.ContextFlags = CONTEXT_CONTROL;
+    if (!GetThreadContext(h, &c) || !VirtualQuery((void *)(ULONG_PTR)c.Esp, &q, sizeof q) || q.State != MEM_COMMIT) return 1;
+    if (in_mod(c.Eip, d) || in_mod(c.Eip, g_real) || in_mod(c.Eip, g_self)) return 1;
+    for (s = (DWORD *)(ULONG_PTR)(c.Esp & ~3UL), e = (DWORD *)((BYTE *)q.BaseAddress + q.RegionSize); s < e; s++) {
+        v = *s; if (!in_mod(v, d) && !in_mod(v, g_real) && !in_mod(v, g_self)) continue;
+        k = (BYTE *)(ULONG_PTR)v;                                        /* a return address follows a call instruction */
+        if (IsBadReadPtr(k - 7, 7)) continue;
+        if (k[-5] == 0xE8 || (k[-2] == 0xFF && (k[-1] & 0x38) == 0x10) || (k[-3] == 0xFF && (k[-2] & 0x38) == 0x10) || (k[-4] == 0xFF && (k[-3] & 0x38) == 0x10) ||
+            (k[-6] == 0xFF && (k[-5] & 0x38) == 0x10) || (k[-7] == 0xFF && (k[-6] & 0x38) == 0x10)) return 1;
+    }
+    return 0;
+}
+/* every other thread with a context current, stopped outside the driver: 1. Not possible in time: 0, all running */
+static int hold(DWORD me, HMODULE d, int go_on)
+{
+    int i, bad; DWORD t0 = GetTickCount();
+    if (go_on) { if (go_on == 2) g_stop = 0; for (i = 0; i < 16; i++) if (g_cur[i].tid && g_cur[i].tid != me && g_cur[i].h) ResumeThread(g_cur[i].h); return 0; }
+    InterlockedExchange(&g_stop, (LONG)me);
+    for (;;) {
+        for (i = bad = 0; i < 16; i++) if (g_cur[i].tid && g_cur[i].tid != me) if (!g_cur[i].h || SuspendThread(g_cur[i].h) == 0xFFFFFFFF) bad = 2;
+        for (i = 0; i < 16 && !bad; i++) if (g_cur[i].tid && g_cur[i].tid != me && !g_cur[i].parked && inside(g_cur[i].h, d)) bad = 1;
+        if (!bad) return 1;
+        hold(me, d, 1);
+        if (bad == 2 || GetTickCount() - t0 > 400) { g_stop = 0; return 0; }
+        Sleep(1);
+    }
+}
 void WINAPI GfxExEnding(void)
 {
-    typedef BOOL (WINAPI *T_MC)(HDC, HGLRC); typedef BOOL (WINAPI *T_DEL)(HGLRC); DWORD me = GetCurrentThreadId(); int i, busy = 0, mine = 0, n = 0; HMODULE d;
+    typedef BOOL (WINAPI *T_MC)(HDC, HGLRC); typedef BOOL (WINAPI *T_DEL)(HGLRC); DWORD me = GetCurrentThreadId(), id, t0 = GetTickCount(); int i, busy = 0, mine = 0, n = 0; HMODULE d; HANDLE w = NULL;
     if (!win9x() || !g_real || InterlockedExchange(&g_ending, 1)) return;
-    for (i = 0; i < 16; i++) if (g_cur[i].tid == me) mine = 1; else if (g_cur[i].tid) busy = 1;
+    for (i = 0; i < 16; i++) if (g_cur[i].tid == me) mine = 1; else if (g_cur[i].tid) busy++;
     for (i = 0; i < 48; i++) n += g_mycx[i].rc != NULL;
     if (!n) return;
-    if (busy) { lprintf("ending: another thread is using a context, nothing released\r\n"); return; }
+    d = vendor();
+    if (busy) {
+        if (!d) return;
+        if (mine) REAL(T_MC, OGL_wglMakeCurrent)(NULL, NULL);
+        if (!hold(me, d, 0)) { lprintf("ending: a thread did not leave the driver in %lu ms, nothing released\r\n", GetTickCount() - t0); return; }
+        i = (int)WAIT_TIMEOUT;
+        if ((g_told = CreateEventA(NULL, TRUE, FALSE, NULL)) && (w = CreateThread(NULL, 0, tell_driver, d, 0, &id))) i = (int)WaitForSingleObject(g_told, 1000);
+        if (i != WAIT_OBJECT_0) {
+            CONTEXT c; int k; DWORD *s; c.ContextFlags = CONTEXT_CONTROL;                    /* where it waits: for the log */
+            if (w && SuspendThread(w) != 0xFFFFFFFF) {
+                if (GetThreadContext(w, &c)) for (lprintf("ending: the driver waits at %08lx, stack:", c.Eip), s = (DWORD *)(ULONG_PTR)c.Esp, k = 0; k < 120 && !IsBadReadPtr(s + k, 4); k++) {
+                    MEMORY_BASIC_INFORMATION q; if (s[k] > 0x400000 && VirtualQuery((void *)(ULONG_PTR)s[k], &q, sizeof q) && q.Type == MEM_IMAGE) lprintf(" %08lx", s[k]); }
+                lprintf("\r\n"); ResumeThread(w);
+            }
+            hold(me, d, 2);
+        }
+        lprintf("ending: %d drawing threads stopped, driver %08lx told%s, %lu ms\r\n", busy, (DWORD)(ULONG_PTR)d, i == WAIT_OBJECT_0 ? "" : ", NO ANSWER", GetTickCount() - t0);
+        return;
+    }
     if (mine) REAL(T_MC, OGL_wglMakeCurrent)(NULL, NULL);
     n = x_drop(); for (i = 0; i < 48; i++) if (g_mycx[i].rc) n += REAL(T_DEL, OGL_wglDeleteContext)(g_mycx[i].rc);
-    d = vendor();
-    if (d) { BYTE *b = (BYTE *)d; DWORD e = *(DWORD *)(b + *(LONG *)(b + 0x3C) + 0x28); if (e) ((BOOL (WINAPI *)(HMODULE, DWORD, LPVOID))(b + e))(d, DLL_PROCESS_DETACH, (LPVOID)1); }
+    if (d) tell_driver(d);
     lprintf("ending: %d contexts released, driver %08lx told\r\n", n, (DWORD)(ULONG_PTR)d);
 }
 

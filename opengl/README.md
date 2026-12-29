@@ -81,8 +81,15 @@ TerminateProcess; with the context deleted first, 1.4 MB (the window buffers) st
 
 The layer therefore exports `GfxExEnding` (stdcall, no arguments). A host that knows a process is about to end itself calls it on that thread
 right before TerminateProcess; KernelEx-NG does. It lets the calling thread's context go, deletes the program's contexts and runs the vendor
-driver's DllMain with DLL_PROCESS_DETACH. The process must not use OpenGL afterwards. Whether it runs on Windows 98 it tells by the address of KERNEL32, not by GetVersion (KernelEx can tell a program that it runs on Windows 10). It does nothing on NT, when there is no context, and while
-another thread has a context current (that thread may be inside the driver). A process ended by another process is not covered: that includes a Chromium that crashes, because its crash handler ends it.
+driver's DllMain with DLL_PROCESS_DETACH. The process must not use OpenGL afterwards. Whether it runs on Windows 98 it tells by the address of KERNEL32, not by GetVersion (KernelEx can tell a program that it runs on Windows 10). It does nothing on NT and when there is no context.
+
+When another thread has a context current (a browser's drawing thread always has), the driver's DllMain alone gives everything back, but that thread must
+not be inside the driver. It is stopped when neither its position nor a return address on its stack lies in the driver, opengl32 or this layer, or it stops by
+itself at its next texture change or SwapBuffers. That may take 400 ms, the driver's DllMain 1 s; if either fails, the threads go on and the memory stays lost.
+The driver gets no thread notices after that (it faults on them). Measured: 0 to 9 ms, nothing lost, also while drawing without a pause.
+
+KernelEx-NG also calls it when another program ends this one. Chromium's crash handler does that with a crashed browser: 22 of 25 MB stayed lost,
+now nothing (crashed on purpose 4 times, with a film playing and paused). Ending a program with Ctrl+Alt+Del is not covered.
 
 ## Covered windows: only the changed part is shown (2026-12-29)
 

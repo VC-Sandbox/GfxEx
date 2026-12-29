@@ -373,7 +373,7 @@ static void WINAPI y_glTexSubImage2D(GLenum tg, int lv, int x, int y, int w, int
 static int copyout(unsigned t, int x, int y, int sx, int sy, int w, int h);
 static void WINAPI y_glCopyTexSubImage2D(GLenum tg, int lv, int x, int y, int sx, int sy, int w, int h) { unsigned t = x_bound[x_act]; if (t < GX_TEX) x_ts[t] = ++x_tsn; if (tg != 0x0DE1 || !t || t >= GX_TEX || lv) return; unit(0); rbind(0, t); if (copyout(t, x, y, sx, sy, w, h)) return; x_tx[t].vf = 0; REAL(X_CT, OGL_glCopyTexSubImage2D)(tg, 0, x, y, sx, sy, w, h); }
 static void WINAPI y_glCopyTexImage2D(GLenum tg, int lv, GLenum in, int x, int y, int w, int h, int b) { (void)b; y_glTexImage2D(tg, lv, in, w, h, 0, 0x1908, 0x1401, NULL); y_glCopyTexSubImage2D(tg, lv, 0, 0, x, y, w, h); }
-static void WINAPI y_glBindTexture(GLenum tg, unsigned t) { if (tg != 0x0DE1) return; x_bound[x_act] = t; unit(0); rbind(0, t); }
+static void WINAPI y_glBindTexture(GLenum tg, unsigned t) { PARK(); if (tg != 0x0DE1) return; x_bound[x_act] = t; unit(0); rbind(0, t); }
 static void WINAPI y_glActiveTexture(GLenum u) { x_act = (u - 0x84C0) & 15; }
 static void WINAPI y_glGenTextures(int n, unsigned *o) { typedef void (WINAPI *T)(int, unsigned *); REAL(T, OGL_glGenTextures)(n, o); }
 static void WINAPI y_glDeleteTextures(int n, const unsigned *o)
