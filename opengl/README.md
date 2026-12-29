@@ -81,8 +81,21 @@ TerminateProcess; with the context deleted first, 1.4 MB (the window buffers) st
 
 The layer therefore exports `GfxExEnding` (stdcall, no arguments). A host that knows a process is about to end itself calls it on that thread
 right before TerminateProcess; KernelEx-NG does. It lets the calling thread's context go, deletes the program's contexts and runs the vendor
-driver's DllMain with DLL_PROCESS_DETACH. The process must not use OpenGL afterwards. It does nothing on NT, when there is no context, and while
-another thread has a context current (that thread may be inside the driver). A process ended by another process is not covered.
+driver's DllMain with DLL_PROCESS_DETACH. The process must not use OpenGL afterwards. Whether it runs on Windows 98 it tells by the address of KERNEL32, not by GetVersion (KernelEx can tell a program that it runs on Windows 10). It does nothing on NT, when there is no context, and while
+another thread has a context current (that thread may be inside the driver). A process ended by another process is not covered: that includes a Chromium that crashes, because its crash handler ends it.
+
+## Covered windows: only the changed part is shown (2026-12-29)
+
+ATI's Windows 98 driver (Radeon 9000) puts the whole picture on the screen once for every rectangle of the window's visible part. `tools/glcover.c`,
+1080x800: 3.4 ms alone, 8.7 ms under a small window, 61 ms under a window with round corners (16 rectangles), 103 ms with 28. A Chromium
+menu or bubble has round corners, so a film under it lost half of its pictures. glCopyPixels to the front buffer shows nothing on this driver.
+
+The driver supports GL_WIN_swap_hint (`glAddSwapHintRectWIN`): it then shows only that part. The layer notes every step of the drawing (a checksum of
+all that goes into it, and where it falls), compares it with the picture before, and hints the area that differs. Only while something lies over the
+window; everything is shown when the visible part has changed, when no step differs, and once a second. Small textures handed over again unchanged and
+small framebuffers drawn again with the same steps do not count as changed. `GFXEX_HINT=0` switches it off, another number is the interval in ms;
+`GFXEX_STAT=1` logs pictures, draw calls and the steps that differ. Measured in Chromium with a 360p film: menu open 12.9 -> 23.7 pictures per second,
+bubble open (32 rectangles) 13.1 -> 20.7, nothing over it 23.9 as before.
 
 ## OpenGL 2.0 for cocos2d-x 2.x games (2026-12-22, `ogl_glsl.c`)
 

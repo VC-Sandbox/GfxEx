@@ -23,7 +23,7 @@ done
 python3 opengl/gen_oglfwd.py opengl/opengl32_exports.txt
 $CC -O2 -march=i586 -Wall -Wno-format -shared -nostartfiles -Wl,-e,_DllMain@12 \
     -Wl,--kill-at -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--disable-dynamicbase -Wl,--disable-nxcompat \
-    -Wl,--enable-reloc-section -static-libgcc -Wno-attributes -o build/gfxogl.dll opengl/gfxogl.c opengl/ogl_thunks.S opengl/gfxogl.def -luser32 -lkernel32
+    -Wl,--enable-reloc-section -static-libgcc -Wno-attributes -o build/gfxogl.dll opengl/gfxogl.c opengl/ogl_thunks.S opengl/gfxogl.def -luser32 -lgdi32 -lkernel32
 i686-w64-mingw32-windres -I d3d9 d3d9/gfxsetup.rc -O coff -o build/gfxsetup_res.o   # requireAdministrator on Vista+
 $CC -O2 -march=i586 -Wall -Wno-format -mwindows -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -o build/GFXSETUP.EXE d3d9/gfxsetup.c build/gfxsetup_res.o -lcomdlg32 -luser32 -ladvapi32
 $CC -O2 -march=i586 -Wall -Wno-format -mwindows -o build/ASMDUMP.EXE d3d9/tools/asmdump.c
@@ -40,4 +40,5 @@ $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -mwindows -o build
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -Wno-misleading-indentation -mwindows -o build/DIRTEST.EXE tools/dirtest.c -lgdi32 -luser32
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -mwindows -o build/GLSLTEST.EXE tools/glsltest.c -lgdi32 -luser32
 $CC -O2 -march=i586 -Wall -Wno-format -mwindows -o build/GLKILL.EXE tools/glkill.c -lopengl32 -lgdi32
+$CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -mwindows -o build/GLCOVER.EXE tools/glcover.c -lopengl32 -lgdi32
 echo "build/GLCAPS.EXE build/D3D9CAPS.EXE build/GLBENCH.EXE build/gfxd3d9.dll build/SHDIS.EXE"

@@ -64,6 +64,10 @@ static void log_open(void)
             GetCurrentProcessId(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, exe);
 }
 
+/* Windows 95/98/ME itself: KERNEL32 lies in the memory shared by all programs there (above 2 GB). GetVersion does not say it: under KernelEx a program
+ * can be told that it runs on Windows 10, and this layer in it is told the same. */
+static int win9x(void) { return (DWORD)(ULONG_PTR)GetModuleHandleA("KERNEL32.DLL") >= 0x80000000UL; }
+
 /* ------------------------------------------------------------------ the real opengl32.dll */
 static int load_real(void)
 {
@@ -418,7 +422,7 @@ static HMODULE vendor(void)
 void WINAPI GfxExEnding(void)
 {
     typedef BOOL (WINAPI *T_MC)(HDC, HGLRC); typedef BOOL (WINAPI *T_DEL)(HGLRC); DWORD me = GetCurrentThreadId(); int i, busy = 0, mine = 0, n = 0; HMODULE d;
-    if (GetVersion() < 0x80000000UL || !g_real || InterlockedExchange(&g_ending, 1)) return;
+    if (!win9x() || !g_real || InterlockedExchange(&g_ending, 1)) return;
     for (i = 0; i < 16; i++) if (g_cur[i].tid == me) mine = 1; else if (g_cur[i].tid) busy = 1;
     for (i = 0; i < 48; i++) n += g_mycx[i].rc != NULL;
     if (!n) return;
