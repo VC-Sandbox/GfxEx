@@ -368,3 +368,4 @@ EXPORTS
     wglUseFontBitmapsW
     wglUseFontOutlinesA
     wglUseFontOutlinesW
+    GfxExEnding

@@ -73,6 +73,17 @@ Only programs that stop without framebuffer objects get this (LWJGL 3 or cocos2d
 off). Limits: no framebuffer larger than the window, one colour texture, depth is lost when changing framebuffers.
 `tools/fbotest.c` checks 77 results; under Wine all are right with the layer (`GFXEX_FBO=2`) and with the driver's own.
 
+## Video memory of a process that is ended hard (2026-12-29)
+
+ATI's Windows 98 driver (Radeon 9000) gives a context's window buffers back only in its own DllMain when the process ends. TerminateProcess
+runs no DllMain on Windows 98, so the video memory stays lost until Windows is restarted. `tools/glkill.c` shows it: 5.5 of 5.5 MB lost after
+TerminateProcess; with the context deleted first, 1.4 MB (the window buffers) still lost; deleted and the driver's DllMain run: nothing lost.
+
+The layer therefore exports `GfxExEnding` (stdcall, no arguments). A host that knows a process is about to end itself calls it on that thread
+right before TerminateProcess; KernelEx-NG does. It lets the calling thread's context go, deletes the program's contexts and runs the vendor
+driver's DllMain with DLL_PROCESS_DETACH. The process must not use OpenGL afterwards. It does nothing on NT, when there is no context, and while
+another thread has a context current (that thread may be inside the driver). A process ended by another process is not covered.
+
 ## OpenGL 2.0 for cocos2d-x 2.x games (2026-12-22, `ogl_glsl.c`)
 
 These games (Geometry Dash for one) draw everything with eight tiny GLSL programs: position x matrix, a colour, one texture.

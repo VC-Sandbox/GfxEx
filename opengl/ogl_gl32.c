@@ -859,15 +859,17 @@ static BOOL WINAPI y_wglMakeCurrent(HDC dc, HGLRC rc)
             ZeroMemory(&x_rc[f], sizeof x_rc[0]); c = w ? REAL(T_CC, OGL_wglCreateContext)(dc) : NULL;
             if (c && !REAL(T_SH, OGL_wglShareLists)(rc, c)) { lprintf("gl32: a context for window %08lx does not share (error %lu)\r\n", (DWORD)(ULONG_PTR)w, GetLastError()); REAL(T_DEL, OGL_wglDeleteContext)(c); c = NULL; }
             lprintf("gl32: window %08lx gets context %08lx\r\n", (DWORD)(ULONG_PTR)w, (DWORD)(ULONG_PTR)c);
-            if (!c) { x_prog_rc = rc; x_rcn = -1; r = mc(dc, rc); restate(); return r; }
+            if (!c) { x_prog_rc = rc; x_rcn = -1; r = mc(dc, rc); cur_note(r ? rc : NULL); restate(); return r; }
             x_rc[f].w = w; x_rc[f].of = rc; x_rc[f].rc = c; i = f;
         }
     }
     r = mc(dc, x_rc[i].rc); if (!r) { lprintf("gl32: wglMakeCurrent for window %08lx failed (error %lu)\r\n", (DWORD)(ULONG_PTR)w, GetLastError()); return r; }
+    cur_note(rc);
     x_prog_rc = rc; if (i != x_rcn) { x_rcn = i; x_fsv[0] = x_rc[i].fs[0]; x_fsv[1] = x_rc[i].fs[1]; restate(); }
     return r;
 }
 static HGLRC WINAPI y_wglGetCurrentContext(void) { return x_prog_rc; }
+static int x_drop(void) { typedef BOOL (WINAPI *T_DEL)(HGLRC); int i, n = 0; for (i = 0; i < 24; i++) if (x_rc[i].w && x_rc[i].rc != x_rc[i].of) n += REAL(T_DEL, OGL_wglDeleteContext)(x_rc[i].rc); return n; }      /* GfxExEnding */
 static BOOL WINAPI y_wglDeleteContext(HGLRC rc) { typedef BOOL (WINAPI *T_DEL)(HGLRC); int i; for (i = 0; i < 24; i++) if (x_rc[i].w && x_rc[i].of == rc) { if (x_rc[i].rc != rc) REAL(T_DEL, OGL_wglDeleteContext)(x_rc[i].rc); ZeroMemory(&x_rc[i], sizeof x_rc[0]); if (x_rcn == i) x_rcn = -1; } return wglDeleteContext(rc); }
 static void WINAPI y_glDrawBuffer(GLenum b) { (void)b; } static void WINAPI y_glDrawBuffers(int n, const GLenum *b) { (void)n; (void)b; }
 

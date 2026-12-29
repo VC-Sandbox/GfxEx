@@ -11,6 +11,7 @@
  * Imports: KERNEL32, USER32 (wvsprintfA) only.
  */
 #include <windows.h>
+#include <tlhelp32.h>
 #include "ogl_names.h"
 
 typedef unsigned int GLenum;
@@ -135,10 +136,27 @@ int WINAPI wglDescribePixelFormat(HDC dc, int fmt, UINT cb, PIXELFORMATDESCRIPTO
     else if (n == 65) lputs("wglDescribePixelFormat: more calls not logged\r\n");
     return r;
 }
+/* The program's contexts, and which thread has one current: for GfxExEnding */
+static struct { HGLRC rc; } g_mycx[48]; static struct { DWORD tid; HGLRC rc; } g_cur[16]; static volatile LONG g_ending;
+static void cx_note(HGLRC rc, int add)
+{
+    int i; EnterCriticalSection(&g_cs);
+    for (i = 0; i < 48; i++) if (g_mycx[i].rc == (add ? NULL : rc)) { g_mycx[i].rc = add ? rc : NULL; break; }
+    LeaveCriticalSection(&g_cs);
+}
+static void cur_note(HGLRC rc)
+{
+    DWORD me = GetCurrentThreadId(); int i, f = -1; EnterCriticalSection(&g_cs);
+    for (i = 0; i < 16; i++) { if (g_cur[i].tid == me) break; if (!g_cur[i].tid && f < 0) f = i; }
+    if (i == 16) i = rc ? f : -1;
+    if (i >= 0) { g_cur[i].tid = rc ? me : 0; g_cur[i].rc = rc; }
+    LeaveCriticalSection(&g_cs);
+}
 HGLRC WINAPI wglCreateContext(HDC dc)
 {
     typedef HGLRC (WINAPI *T)(HDC);
     HGLRC r = REAL(T, OGL_wglCreateContext)(dc);
+    if (r) cx_note(r, 1);
     lprintf("wglCreateContext(dc %08lx) -> %08lx (thread %08lx)\r\n", (DWORD)(ULONG_PTR)dc, (DWORD)(ULONG_PTR)r, GetCurrentThreadId());
     return r;
 }
@@ -154,7 +172,7 @@ BOOL WINAPI wglDeleteContext(HGLRC rc)
 {
     typedef BOOL (WINAPI *T)(HGLRC);
     BOOL r = REAL(T, OGL_wglDeleteContext)(rc);
-    if (r && rc) cx_delete(rc);
+    if (r && rc) { cx_delete(rc); cx_note(rc, 0); }
     lprintf("wglDeleteContext(%08lx) -> %d\r\n", (DWORD)(ULONG_PTR)rc, r);
     return r;
 }
@@ -171,7 +189,7 @@ BOOL WINAPI wglMakeCurrent(HDC dc, HGLRC rc)
     typedef BOOL (WINAPI *T)(HDC, HGLRC);
     static LONG n;
     BOOL r = REAL(T, OGL_wglMakeCurrent)(dc, rc);
-    if (r) cx_current(rc);
+    if (r) { cx_current(rc); cur_note(rc); }
     if (InterlockedIncrement(&n) <= 32 || !r)
         lprintf("wglMakeCurrent(dc %08lx, rc %08lx) -> %d (thread %08lx)\r\n", (DWORD)(ULONG_PTR)dc, (DWORD)(ULONG_PTR)rc, r, GetCurrentThreadId());
     return r;
@@ -382,6 +400,34 @@ BOOL WINAPI wglSwapBuffers(HDC dc)
     r = REAL(T, OGL_wglSwapBuffers)(dc);
     if (InterlockedIncrement(&n) <= 20) lprintf("wglSwapBuffers failed (error %lu), again: %d\r\n", GetLastError(), r);
     return TRUE;
+}
+
+/* Called by the host (KernelEx-NG) right before a process ends itself with TerminateProcess. Windows 98 then runs no DllMain, and ATI's
+ * driver gives the video memory of its contexts back only there: it stays lost until Windows is restarted (tools/glkill.c, Radeon 9000:
+ * 5.5 of 5.5 MB lost; contexts deleted: the window buffers still lost; contexts deleted and the driver told: nothing lost). NT frees it itself.
+ * Nothing is done while another thread has a context current: it may be inside the driver. The process must end after this call. */
+static HMODULE vendor(void)
+{
+    typedef HANDLE (WINAPI *T_S)(DWORD, DWORD); typedef BOOL (WINAPI *T_M)(HANDLE, MODULEENTRY32 *); HMODULE k = GetModuleHandleA("KERNEL32.DLL"), f = NULL; MODULEENTRY32 m; HANDLE h;
+    T_S s = (T_S)(void *)GetProcAddress(k, "CreateToolhelp32Snapshot"); T_M a = (T_M)(void *)GetProcAddress(k, "Module32First"), b = (T_M)(void *)GetProcAddress(k, "Module32Next");
+    if (!s || !a || !b || (h = s(TH32CS_SNAPMODULE, 0)) == INVALID_HANDLE_VALUE) return NULL;
+    m.dwSize = sizeof m;
+    if (a(h, &m)) do if (m.hModule != g_real && m.hModule != g_self && GetProcAddress(m.hModule, "DrvSetContext") && GetProcAddress(m.hModule, "DrvCreateContext")) { f = m.hModule; break; } while (b(h, &m));
+    CloseHandle(h); return f;
+}
+void WINAPI GfxExEnding(void)
+{
+    typedef BOOL (WINAPI *T_MC)(HDC, HGLRC); typedef BOOL (WINAPI *T_DEL)(HGLRC); DWORD me = GetCurrentThreadId(); int i, busy = 0, mine = 0, n = 0; HMODULE d;
+    if (GetVersion() < 0x80000000UL || !g_real || InterlockedExchange(&g_ending, 1)) return;
+    for (i = 0; i < 16; i++) if (g_cur[i].tid == me) mine = 1; else if (g_cur[i].tid) busy = 1;
+    for (i = 0; i < 48; i++) n += g_mycx[i].rc != NULL;
+    if (!n) return;
+    if (busy) { lprintf("ending: another thread is using a context, nothing released\r\n"); return; }
+    if (mine) REAL(T_MC, OGL_wglMakeCurrent)(NULL, NULL);
+    n = x_drop(); for (i = 0; i < 48; i++) if (g_mycx[i].rc) n += REAL(T_DEL, OGL_wglDeleteContext)(g_mycx[i].rc);
+    d = vendor();
+    if (d) { BYTE *b = (BYTE *)d; DWORD e = *(DWORD *)(b + *(LONG *)(b + 0x3C) + 0x28); if (e) ((BOOL (WINAPI *)(HMODULE, DWORD, LPVOID))(b + e))(d, DLL_PROCESS_DETACH, (LPVOID)1); }
+    lprintf("ending: %d contexts released, driver %08lx told\r\n", n, (DWORD)(ULONG_PTR)d);
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
