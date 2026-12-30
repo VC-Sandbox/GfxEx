@@ -5,3 +5,5 @@
 *.o
 build/
 __pycache__/
+# the ready-made test programs
+!tools/bin/*.EXE

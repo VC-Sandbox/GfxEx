@@ -14,7 +14,7 @@ nobody knows yet, also when the answer is "it does not work". You do not have to
 ## 1 Report how it runs on your hardware
 
 1. **Try it** with the program it is made for ([README, Install](README.md#install)). If you have no such program, step 2 alone is already useful.
-2. **Run `GLCAPS.EXE`.** It only looks: it writes what your OpenGL and Direct3D drivers offer into `GLCAPS.TXT`. It is not part of the downloads yet; [building](#building) makes it.
+2. **Run `GLCAPS.EXE`.** It only looks: it writes what your OpenGL and Direct3D drivers offer into `GLCAPS.TXT`. You find it, ready to run, in [tools/bin](tools/bin/).
 3. **Open an [issue](https://github.com/VC-Sandbox/GfxEx/issues/new/choose)** with "Report from a graphics card" and fill in what you know:
    - graphics card with its memory, driver version, Windows version, processor;
    - program and version, and the version of GfxEx;
@@ -67,7 +67,7 @@ Ask the driver what it can do (extension, caps); do not go by the name of the ca
 
 ### Finding out whether a driver has an error
 
-The programs of [section 8 of the description](docs/HOW-IT-WORKS.md#8-errors-of-atis-windows-98-driver) show each known error without GfxEx: `GLRESIZE.EXE`, `GLBACK.EXE`, `GLMANYW.EXE` and so on. Usually the first argument is the file for the result, the
+The programs of [section 8 of the description](docs/HOW-IT-WORKS.md#8-errors-of-atis-windows-98-driver) show each known error without GfxEx: `GLRESIZE.EXE`, `GLBACK.EXE`, `GLMANYW.EXE` and so on, ready to run in [tools/bin](tools/bin/). Usually the first argument is the file for the result, the
 comment at the top of the source says the rest. If a driver does something strange, the best contribution is a small program like these that shows it alone.
 
 ### Before a pull request

@@ -300,7 +300,7 @@ GFXEX_GL32=1 CLRTEST.EXE gfxogl.dll out.txt                   7
 GFXEX_GL32=1 GFXEX_AREA=1 AREATEST.EXE gfxogl.dll out.txt    35
 ```
 
-The test programs of section 8 need the real card and driver.
+The test programs of section 8 need the real card and driver. All of them are ready to run in [../tools/bin](../tools/bin/).
 
 ## 12 Source files
 

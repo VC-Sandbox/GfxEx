@@ -107,7 +107,7 @@ Video decoding stays on the CPU: these cards have no H.264/VP9 decoder.
 
 ## Build
 
-`./build.sh` (MinGW-w64 for i686, Python 3). Output in `build/`. Useful on their own: `GLCAPS.EXE` (what an OpenGL driver offers), `D3D9CAPS.EXE` (what Direct3D 9 offers), `GLBENCH.EXE` (video drawing, card against processor).
+`./build.sh` (MinGW-w64 for i686, Python 3). Output in `build/`. The test programs are also there ready-made, in [tools/bin](tools/bin/). Useful on their own: `GLCAPS.EXE` (what an OpenGL driver offers), `D3D9CAPS.EXE` (what Direct3D 9 offers), `GLBENCH.EXE` (video drawing, card against processor).
 
 ## License
 
