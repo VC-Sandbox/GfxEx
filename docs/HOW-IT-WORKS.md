@@ -5,7 +5,7 @@ want Direct3D shader model 2.0 or OpenGL 2.0 to 3.2. The cards are not made to d
 the history of each decision are in [../d3d9/README.md](../d3d9/README.md), [../opengl/README.md](../opengl/README.md) and [DESIGN.md](DESIGN.md).
 
 Contents: [1 Overview](#1-overview) · [2 Getting into a program](#2-getting-into-a-program) · [3 Direct3D 9 layer](#3-direct3d-9-layer) ·
-[4 OpenGL layer: the parts](#4-opengl-layer-the-parts) · [5 OpenGL 3.2 for Chromium](#5-opengl-32-for-chromium) ·
+[4 OpenGL layer: the parts, and what they translate for games](#4-opengl-layer-the-parts) · [5 OpenGL 3.2 for Chromium](#5-opengl-32-for-chromium) ·
 [6 Windows, menus, full screen](#6-windows-menus-full-screen) · [7 What the layer tells KernelEx-NG and the other way round](#7-the-host-interface) ·
 [8 Errors of ATI's Windows 98 driver](#8-errors-of-atis-windows-98-driver) · [9 Limits](#9-limits) · [10 Switches and logs](#10-switches-and-logs) ·
 [11 Building and testing](#11-building-and-testing) · [12 Source files](#12-source-files)
@@ -77,7 +77,80 @@ The layer is one DLL with parts that switch themselves on, each only for the pro
 | `ogl_glsl.c` | OpenGL 2.0 for cocos2d-x 2.x games: eight known tiny shaders become fixed functions | `libcocos2d.dll` is loaded and the driver has no GLSL |
 | `ogl_gl32.c` | OpenGL 3.2 as ANGLE uses it: Chromium | ANGLE is in the process (`chrome.dll`, `msedge.dll`, `libGLESv2.dll`, `libcef.dll`) and the driver has no GLSL |
 
-The next two sections are about the last one.
+Sections 5 and 6 are about the last one. The rest of this section is about the first three: what they translate for programs that mostly use classic OpenGL (fixed functions, vertex arrays, display lists) and need
+a few newer things on top, as many games do.
+
+### 4.1 What is translated
+
+| The program uses | This driver | What the layer makes of it |
+|---|---|---|
+| Framebuffer objects (`glGenFramebuffers`, ... with and without `EXT`) | none | drawn in the window's back buffer and copied into the texture on the card, or not copied at all: [4.2](#42-framebuffer-objects) |
+| Renderbuffers for depth and stencil | none | the window's own depth and stencil buffer serves |
+| `glGenerateMipmap` | only automatic mipmaps when level 0 is written (`SGIS_generate_mipmap`) | automatic mipmaps are switched on, level 0 is read and written once more, and they are switched off again |
+| Textures of any size | power-of-two sizes only | the next larger size, with scaled coordinates: [4.3](#43-textures-of-any-size) |
+| Many small updates of a texture as RGBA bytes (animated textures) | takes them, but it is not the card's own order | reordered to BGRA (`8_8_8_8_REV`) before they are handed over, up to 64x64 pixels |
+| `GL_TEXTURE_MIN_LOD`, `GL_TEXTURE_MAX_LOD` | takes them, then draws **everything** with the processor (a clear: 550 ms instead of 1.5) | `MAX_LOD` becomes `GL_TEXTURE_MAX_LEVEL`, which limits the mipmaps in the same way without that effect; `MIN_LOD` is left out |
+| Small GLSL programs (OpenGL 2.0) | no GLSL | recognised by their text, drawn with fixed functions: [4.4](#44-small-glsl-programs) |
+
+### 4.2 Framebuffer objects
+
+A program draws into a framebuffer object to get a picture as a texture. Here it draws into the back buffer instead, without knowing:
+
+- **Leaving the framebuffer:** the drawn part is copied into its texture (`glCopyTexSubImage2D`, on the card).
+- **Coming back to it:** if the program clears everything first, nothing has to be done. If not, the texture is drawn into the back buffer again, so the program finds the picture it left.
+- **The window's own picture** is kept in the same way, but only for programs that draw to the window, then to a framebuffer, then to the window again.
+- **Reading** (`glReadPixels`, `glCopyTexImage2D`, `glGetTexImage`, screenshots) first makes sure that the right picture is there.
+- **Attaching a texture that has contents** keeps them.
+
+**The direct way.** Many games draw the whole picture into one framebuffer as large as the window, and then put its texture over the window. That would be a copy of the whole window for each picture, for nothing: the picture is in the back
+buffer already. The layer recognises this last step: one rectangle, exactly over the whole window, plain white, no blending, nothing else switched on, and texture and window agree at every corner. It leaves it out and copies nothing. As soon as the
+program does anything else with the texture or the window, the copy is made after all.
+
+This works only if the back buffer still has its picture after `SwapBuffers`, which OpenGL does not promise. So the layer measures it at the start: eight pixels before and after. Until three pictures in a row were right it makes the
+copies as well, and with a driver that does not keep the picture it stays with them.
+
+### 4.3 Textures of any size
+
+The texture is made in the next power-of-two size and the picture put in its corner. Then
+
+- the coordinates are scaled with the texture matrix, multiplied with the program's own matrix, around each draw that uses such a texture (on two texture units);
+- the last row and column are repeated once in the free part, or smoothing would mix in what lies there and darken the edge;
+- questions for the size, and reading the texture back, give the size the program knows. (Without that, a program that reads its texture gets more than its memory can hold and crashes.)
+
+Such a texture cannot be repeated (`GL_REPEAT`) and has no mipmaps.
+
+### 4.4 Small GLSL programs
+
+2D engines of the OpenGL 2.0 time draw everything with a handful of tiny shaders, each of which is just what OpenGL 1.x does without shaders. The source text is brought into a plain form (no comments, no spaces, `#ifdef GL_ES` worked out) and compared
+with known patterns; the names in it may be any.
+
+| The fragment shader computes | Drawn with |
+|---|---|
+| a colour | the vertex colour |
+| a texel | the texture |
+| colour x texel | texture environment `MODULATE` |
+| the same, but nothing where the texel's alpha is below a limit (`discard`) | alpha test. It sees the product with the vertex alpha, so the limit is scaled by that; where alpha is not used otherwise, the texture's alone goes to the test |
+| the colour, with alpha x the texel's alpha (text) | the texture as an alpha mask |
+| a round dot (`step(length(...))`) | a 128x128 texture with a circle |
+
+The vertex shader's matrix (one, or projection x model) becomes the projection matrix, its attributes become the vertex, colour and texture coordinate arrays, a colour uniform becomes the current colour, and the point size is passed on. An unknown
+fragment shader is drawn as colour x texture and logged with its text. The other functions of OpenGL 2.0 exist, because loaders look for all of them, but do nothing.
+
+### 4.5 Contexts and loading
+
+- Everything the layer remembers is kept **per context**, and names (textures, framebuffers, shaders) per group of contexts that share them, as OpenGL does. Games make a new context when they change to full screen.
+- Some programs load `opengl32.dll` twice, once for their window and once for drawing. Windows 98 then answers with the one of two DLLs of that name that finished loading last, which was the real one. The layer therefore loads the real one while it is being
+  loaded itself.
+- If a program's clears take more than 100 ms three times in a row, the layer changes one setting after another, measures each, and writes the times into the log. That helps to find
+  errors like the one with the LOD limits.
+
+### 4.6 Limits of these parts
+
+- A framebuffer cannot be larger than the window. It has one colour texture. Depth is lost when the program changes between framebuffers.
+- Framebuffer objects are offered only to programs that are known to stop without them (LWJGL 3, cocos2d-x), because some programs are faster without. `GFXEX_FBO=1` offers them to any program.
+- The PC used for testing stopped several times while a game drew through framebuffer objects. With the direct way, the reordered texture updates and the slowest AGP setting in the driver, later runs of up to 30 minutes went through. Which of these matters
+  is not known, and the cause is not proven.
+- The GLSL part passed its tests on the card, but has not been tried with a game there.
 
 ## 5 OpenGL 3.2 for Chromium
 

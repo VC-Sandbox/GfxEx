@@ -59,7 +59,7 @@ textures, so such textures are made in the next power-of-two size and their coor
 the window. The picture is in the back buffer already, so the layer leaves that last draw out and copies nothing; the commands the card gets are
 then nearly those of 1.12, which has no framebuffer. Anything else the program does with the texture or the window (screenshots, a second
 framebuffer, blending, drawing over it) makes the copy first, as before. It needs a back buffer that keeps its picture at SwapBuffers: the layer
-measures that in the first frames and again every 64 frames. `GFXEX_DIRECT=0` switches it off. `tools/dirtest.c` checks 44 results.
+measures that in the first frames. `GFXEX_DIRECT=0` switches it off. `tools/dirtest.c` checks 48 results.
 
 Only programs that stop without framebuffer objects get this (LWJGL 3 or cocos2d-x; `GFXEX_FBO=1` / `0` forces it on or
 off). Limits: no framebuffer larger than the window, one colour texture, depth is lost when changing framebuffers.
@@ -166,7 +166,7 @@ The fixed functions of OpenGL 1.x do exactly that, so the layer recognises each 
 differ) and hands its attributes, matrix, colour and alpha limit to the fixed functions; nothing is compiled. An unknown fragment
 shader is drawn as colour x texture and logged. Active only when `libcocos2d.dll` is loaded and the driver has no GLSL
 (`GFXEX_GL20=1` / `0` forces it). `tools/glsltest.c` checks 355 results (three times: each time in a new context), with its own and with the engine's original
-sources: all right under Wine, the same as the driver's own GLSL. Not yet tried with a game or on the real card.
+sources: all right under Wine, the same as the driver's own GLSL. Its first version (48 checks) also passed on the card; not yet tried with a game there.
 ATI's Windows 98 driver sometimes loses the first draw from a buffer object in a process (also without this layer), so one
 failed "vbo" or "buffers" check in the first context is the driver, not the layer.
 

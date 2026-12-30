@@ -35,7 +35,8 @@ adds what one program after another needs.
 | [OpenGL layer](opengl/) | OpenGL 3.2 (the part browsers use) | OpenGL 1.3 | Chromium 159: pages, menus, video | [opengl-0.1.0](https://github.com/VC-Sandbox/GfxEx/releases/tag/opengl-0.1.0) |
 | [Direct3D 9 layer](d3d9/) | Direct3D 9 with shader model 2.0 | shader model 1.4 | Mypal 78: pages, video | [d3d9-0.2.0](https://github.com/VC-Sandbox/GfxEx/releases/tag/d3d9-0.2.0) |
 
-The OpenGL layer also has parts for games: it goes round a driver error that made Minecraft 1.12 unplayable, and adds framebuffer objects, which Minecraft 1.13 and 1.14 need to start.
+The OpenGL layer also translates single functions for programs that mostly use classic OpenGL, such as games: framebuffer objects, `glGenerateMipmap`, textures of any size, small GLSL shaders, and texture
+settings that make ATI's driver draw with the processor. Minecraft 1.12 (playable instead of below 1 picture per second) and 1.14 (starts) were tested with it. The list: [docs/HOW-IT-WORKS.md, section 4](docs/HOW-IT-WORKS.md#4-opengl-layer-the-parts).
 
 Tested on one graphics card only, a Mobility Radeon 9000 with 32 MB, under Windows 98 SE. Example: YouTube at 480p plays at full speed in Chromium on a Pentium M with 1.6 GHz.
 
