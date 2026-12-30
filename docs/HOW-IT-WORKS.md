@@ -163,7 +163,7 @@ Anything that loads the OpenGL layer can use these; KernelEx-NG does.
 
 | Direction | Name | Meaning |
 |---|---|---|
-| host -> layer | environment `KEXNG_GLSHOW=1`, set before the layer is loaded | "I will call `GfxExShowing` and `GfxExShow`" (KernelEx-NG build 223 and later) |
+| host -> layer | environment `KEXNG_GLSHOW=1`, set before the layer is loaded | "I will call `GfxExShowing` and `GfxExShow`" (KernelEx-NG build 224 and later) |
 | host -> layer | `void WINAPI GfxExShowing(HDC)` | the program is about to call `SwapBuffers`; an unfinished framebuffer is completed |
 | host -> layer | `BOOL WINAPI GfxExShow(HDC)` | instead of `SwapBuffers`. TRUE: the picture is on the screen, do not call `SwapBuffers`. ANGLE calls GDI's `SwapBuffers`, which goes past an `opengl32.dll`; that is why the host has to help |
 | host -> layer | `void WINAPI GfxExEnding(void)` | the process is about to end with `TerminateProcess`; the video memory is given back now, because Windows 98 runs no `DllMain` then |

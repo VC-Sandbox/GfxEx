@@ -1108,7 +1108,7 @@ static void stat_mem(void)
  * they are drawn in the lower left corner of ANGLE's hidden window and put on the screen with GDI (8 ms for 342x363; they seldom change). That needs a host that
  * calls the layer around the program's SwapBuffers, which goes to GDI and past the layer (KernelEx-NG after build 221); without one it is as before. */
 static int x_host;
-/* KernelEx-NG build 223 and later says from the start that it calls GfxExShowing and GfxExShow; the build before is noticed at the first picture */
+/* KernelEx-NG build 224 and later says from the start that it calls GfxExShowing and GfxExShow; the build before is noticed at the first picture */
 static int hosted(void) { static int k = -1; char b[4]; if (k < 0) k = GetEnvironmentVariableA("KEXNG_GLSHOW", b, 4) == 1 && b[0] == '1'; return x_host || k; }
 static int soft(HWND w, HGLRC rc)
 {

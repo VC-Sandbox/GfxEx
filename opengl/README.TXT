@@ -2,7 +2,7 @@ GfxEx OpenGL layer 0.1.0 - Chromium drawn by an ATI Radeon 9000 on Windows 98 / 
 ==================================================================================
 
 You need
-  - Windows 98 SE or ME with KernelEx-NG build 223 or later
+  - Windows 98 SE or ME with KernelEx-NG build 224 or later
   - an ATI card with GL_ATI_fragment_shader and its Windows 98 driver. Tested: Mobility Radeon 9000, 32 MB.
     Closely related, not tested: Radeon 8500, 9000, 9100, 9200, 9250.
   - a Chromium browser that runs on your processor. Current versions need SSE3.

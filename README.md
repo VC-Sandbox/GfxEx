@@ -21,7 +21,7 @@ simple drawing they stand for, and lets the card do that.
 
 ### Chromium (OpenGL layer)
 
-You need Windows 98 SE or ME with [KernelEx-NG](https://github.com/VC-Sandbox/KernelEx-NG) build 223 or later, an ATI card with `GL_ATI_fragment_shader` and its Windows 98 driver, and a Chromium browser that runs on
+You need Windows 98 SE or ME with [KernelEx-NG](https://github.com/VC-Sandbox/KernelEx-NG) build 224 or later, an ATI card with `GL_ATI_fragment_shader` and its Windows 98 driver, and a Chromium browser that runs on
 your processor (current versions need SSE3).
 
 1. Unzip `GfxEx-opengl-0.1.0.zip` into a folder of its own.

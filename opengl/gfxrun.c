@@ -1,5 +1,5 @@
 /* Copyright (C) 2026 the GfxEx contributors. SPDX-License-Identifier: LGPL-2.1-only */
-/* GFXRUN.EXE - starts one program with GfxEx's OpenGL layer (gfxogl.dll beside this file), on Windows 98 / ME with KernelEx-NG build 223 or later.
+/* GFXRUN.EXE - starts one program with GfxEx's OpenGL layer (gfxogl.dll beside this file), on Windows 98 / ME with KernelEx-NG build 224 or later.
  *   GFXRUN.EXE                       pick the browser: a shortcut on the desktop is made
  *   GFXRUN.EXE "C:\...\chrome.exe" [arguments]   start it (what the shortcut does)
  *   GFXRUN.EXE /u                    remove the shortcuts made by it
