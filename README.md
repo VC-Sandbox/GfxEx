@@ -69,7 +69,7 @@ You need DirectX 9.0c (on Windows 98 / ME the December 2006 redistributable is t
 - It does not make a card faster than it is, and video is still decoded by the processor.
 - WebGL, modern games and cards of other makers: not supported. The known limits are listed in [HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md#9-limits).
 
-## Why
+## What the card saves: an example, measured
 
 Windows 98-era drivers for DirectX 8-class cards (ATI Radeon 8500/9000/9200 "R200/R250", later also NVIDIA
 GeForce 3/4) offer Direct3D shader model 1.x and OpenGL 1.3 with vendor shader extensions. Modern programs want
