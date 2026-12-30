@@ -43,4 +43,10 @@ $CC -O2 -march=i586 -Wall -Wno-format -mwindows -o build/GLKILL.EXE tools/glkill
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -mwindows -o build/GLCOVER.EXE tools/glcover.c -lopengl32 -lgdi32
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -mwindows -o build/GLMANYW.EXE tools/glmanyw.c -lopengl32 -lgdi32
 $CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -mwindows -o build/GLREAD.EXE tools/glread.c -lopengl32 -lgdi32
+for t in clrtest areatest; do
+    $CC -O2 -march=i586 -Wall -Wno-format -Wno-cast-function-type -Wno-misleading-indentation -mwindows -o build/$(echo $t | tr a-z A-Z).EXE tools/$t.c -lgdi32 -luser32
+done
+for t in glresize glback glback2 rszt; do       # they show errors of a driver and can stop the computer: save everything first
+    $CC -O2 -march=i586 -Wall -Wno-format -Wno-misleading-indentation -mwindows -o build/$(echo $t | tr a-z A-Z).EXE tools/$t.c -lopengl32 -lgdi32 -luser32
+done
 echo "build/GLCAPS.EXE build/D3D9CAPS.EXE build/GLBENCH.EXE build/gfxd3d9.dll build/SHDIS.EXE"

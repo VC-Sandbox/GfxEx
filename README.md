@@ -64,6 +64,11 @@ You need DirectX 9.0c (on Windows 98 / ME the December 2006 redistributable is t
 
 `GFXSETUP.EXE /u` removes it; `/q` asks nothing (the program must then be given). On any other card, and for programs that are not listed, the layer hands everything on unchanged.
 
+## Take part: other graphics cards and hardware welcome
+
+GfxEx was tested on one card only. If you have another one, from any maker, your report helps, even if it says "does not work"; no programming needed. Code for other cards is welcome too. How to report, which hardware would help most,
+where a new card touches the code, and how to work on it with an LLM such as Claude or ChatGPT if you like: **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+
 ## What it does not do
 
 - It changes no program, no Windows file and no driver.
@@ -103,8 +108,6 @@ Video decoding stays on the CPU: these cards have no H.264/VP9 decoder.
 ## Build
 
 `./build.sh` (MinGW-w64 for i686, Python 3). Output in `build/`. Useful on their own: `GLCAPS.EXE` (what an OpenGL driver offers), `D3D9CAPS.EXE` (what Direct3D 9 offers), `GLBENCH.EXE` (video drawing, card against processor).
-
-Reports from other cards are welcome: please add `GLCAPS.TXT` and the layer's log. The log contains the path of the program, have a look at it first.
 
 ## License
 
