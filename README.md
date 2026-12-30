@@ -1,21 +1,45 @@
 # GfxEx
 
-Graphics layers for old graphics cards. They give modern programs the graphics functions they ask for on DirectX 8-class cards (ATI Radeon 8500 / 9000 / 9200) whose drivers
-stopped long before those functions existed, by finding out what a program really draws and expressing it in what the card has.
+**GfxEx lets old graphics cards run programs that ask for a newer Direct3D or OpenGL than the card's driver offers.**
 
-**Works today, on a Mobility Radeon 9000 (32 MB, made in 2002) with Windows 98 SE:**
+## The problem
 
-| Layer | Program | What the graphics card does | Download |
-|---|---|---|---|
-| [OpenGL](opengl/) | **Chromium 159** | pages, menus, windows, video (YouTube 480p at full speed on a Pentium M with 1.6 GHz) | [opengl-0.1.0](https://github.com/VC-Sandbox/GfxEx/releases/tag/opengl-0.1.0) |
-| [Direct3D 9](d3d9/) | **Mypal 78** | pages and video | [d3d9-0.2.0](https://github.com/VC-Sandbox/GfxEx/releases/tag/d3d9-0.2.0) |
+A graphics card from around 2002 can still draw quickly. But its driver stopped being updated long ago and only knows the Direct3D and OpenGL of its time. A newer program asks for a later version, gets "not supported",
+and then either does not start or draws everything with the processor, which is slow on a computer of that age. Often the card could do the work; it is just asked in a language it does not know.
 
-Also in the OpenGL layer: a way round an error of ATI's driver that made Minecraft 1.12 unplayable, and framebuffer objects for Minecraft 1.13 and 1.14.
+## What GfxEx does
 
-GfxEx is a proof of concept for learning, written with an AI. Only one graphics card has been tested. Save your work before you try it.
+GfxEx is a translator between the program and the driver:
 
-**How it works: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).** In one sentence: the OpenGL layer runs Chromium's little shader programs on the processor for a few points, sees from the answers which
-simple drawing they stand for, and lets the card do that.
+```
+program   ->   GfxEx   ->   the card's own driver   ->   graphics card
+"OpenGL 3.2"   translates   "OpenGL 1.3"
+```
+
+It tells the program that the newer version is there, takes its drawing commands, and passes them on in a form the old driver understands. What the card has no function for is rebuilt from what it does have, or worked out
+by the processor if it is little. The program, the driver and Windows itself are not changed.
+
+It is not an emulator and not a new driver, and it does not make the card faster. It makes the card usable where it would otherwise sit idle.
+
+## The goal
+
+To keep old computers useful: as many newer programs as possible should be drawn by the graphics card that is already in them. The project starts with one family of cards (DirectX 8 class, ATI Radeon 8500 to 9250) and
+adds what one program after another needs.
+
+## Where it stands
+
+**This is an early version, not yet a layer for any program you like.** It translates what the programs below use; others will mostly not work yet.
+
+| Part | A program can ask for | The card's driver has | Works with, so far | Download |
+|---|---|---|---|---|
+| [OpenGL layer](opengl/) | OpenGL 3.2 (the part browsers use) | OpenGL 1.3 | Chromium 159: pages, menus, video | [opengl-0.1.0](https://github.com/VC-Sandbox/GfxEx/releases/tag/opengl-0.1.0) |
+| [Direct3D 9 layer](d3d9/) | Direct3D 9 with shader model 2.0 | shader model 1.4 | Mypal 78: pages, video | [d3d9-0.2.0](https://github.com/VC-Sandbox/GfxEx/releases/tag/d3d9-0.2.0) |
+
+The OpenGL layer also has parts for games: it goes round a driver error that made Minecraft 1.12 unplayable, and adds framebuffer objects, which Minecraft 1.13 and 1.14 need to start.
+
+Tested on one graphics card only, a Mobility Radeon 9000 with 32 MB, under Windows 98 SE. Example: YouTube at 480p plays at full speed in Chromium on a Pentium M with 1.6 GHz.
+
+GfxEx is a proof of concept for learning, written with an AI. Save your work before you try it. How the translation works in detail: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 ## Install
 

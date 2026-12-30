@@ -1,7 +1,7 @@
 # How GfxEx works
 
-GfxEx makes programs that ask for Direct3D shader model 2.0 or OpenGL 2.0 to 3.2 run on graphics cards of the DirectX 8 class. The cards are not
-made to do something they cannot: GfxEx finds out what a program really draws and expresses it in what the card has. This file explains how. Measurements and
+GfxEx lets old graphics cards run programs that ask for a newer Direct3D or OpenGL than the card's driver offers; today that means cards of the DirectX 8 class and programs that
+want Direct3D shader model 2.0 or OpenGL 2.0 to 3.2. The cards are not made to do something they cannot: GfxEx finds out what a program really draws and expresses it in what the card has. This file explains how. Measurements and
 the history of each decision are in [../d3d9/README.md](../d3d9/README.md), [../opengl/README.md](../opengl/README.md) and [DESIGN.md](DESIGN.md).
 
 Contents: [1 Overview](#1-overview) · [2 Getting into a program](#2-getting-into-a-program) · [3 Direct3D 9 layer](#3-direct3d-9-layer) ·
