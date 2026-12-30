@@ -127,6 +127,9 @@ calls that: KernelEx-NG after build 222 sets the environment variable `KEXNG_GLS
 Checked with Chromium 159: 82 times into full screen and out in one session, each time as fast as the first; menus and bubbles as before. `tools/areatest.c` (its
 pictures stay black under Wine).
 
+**Not good yet: two windows.** Every window has an area of its own and the card (32 MB) cannot hold two: the second window is drawn by the processor, more than a
+second per picture, and a large canvas shows holes because two contexts use it (see below). One area for all windows is to come.
+
 ## Copied textures that lose parts (2026-12-30)
 
 The same driver keeps a texture that was filled by glCopyTexSubImage2D only on the card. When it moves it from there, or gives it back, a texture with rows of 1024 bytes and more
