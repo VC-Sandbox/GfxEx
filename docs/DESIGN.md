@@ -1,5 +1,9 @@
 # GfxEx design notes
 
+**This file is the plan from before the code (December 2026), with its measurements.** What was built, and how it works today, is in
+[HOW-IT-WORKS.md](HOW-IT-WORKS.md). Differences: Chromium came instead of a UXP browser; shaders are evaluated instead of compiled (section 6 expected a compiler);
+framebuffers are drawn in the back buffer instead of pbuffers; Minecraft 1.13 and 1.14 start, 1.16.5 was not tried.
+
 Starting point: Basilisk (UXP, Gecko-based) on Windows 98 SE + KernelEx-NG, on a Mobility Radeon 9000 (R250) with
 the last Windows 98 Catalyst driver (2004). The same analysis applies to other R200-family cards. This file records
 what was measured and why the design looks the way it does.
@@ -214,7 +218,7 @@ imports. That is a separate, small KernelEx-NG change, to be designed with the f
 
 ### 8.5 Target games
 
-Phase 2 is measured against 2-3 concrete games chosen by the user. Each one gets:
+Phase 2 is measured against 2-3 concrete games. Each one gets:
 - a GLCAPS-style log of what it asks for;
 - which of its shaders translate, emulate or refuse;
 - fps and correctness on the Radeon 9000.
