@@ -113,6 +113,36 @@ Two more things of this driver:
 
 `tools/glread.c`: a glReadPixels of a single pixel may return the result of the read before (1.8 %); whole windows never did. Small ones are read twice.
 
+## A drawing area that keeps its size (2026-12-30)
+
+Framebuffer objects are drawn in the back buffer and copied into their textures. When the window changes its size while a program does that, ATI's Windows 98
+driver loses its command buffers and in the end waits for a free one for ever, with an idle chip. `tools/glresize.c` shows it without this layer: stuck after
+3 to 9 changes, always when the window grows; without copies, or without changes of size, it is fine. Chromium hung after eight to ten films in full screen.
+glFinish, a new context, a swap first, copies in another window and other ways to copy do not help. A window that keeps its size does (60 changes).
+
+So a window with a sizing frame gets a child window as large as the screen, class `GfxExArea`, and the picture is drawn there. It is never made larger or smaller,
+only moved, so that its lower edge stays at the window's lower edge, from where OpenGL counts; the window cuts off the rest. It is disabled (the mouse goes to the
+program's window) and belongs to a thread of its own that answers Windows. The layer shows the picture in `GfxExShow`. It has to know before the first window that the host
+calls that: KernelEx-NG after build 222 sets the environment variable `KEXNG_GLSHOW=1`. Without it everything is as before. `GFXEX_AREA=0` / `1`: never / always (tests).
+Checked with Chromium 159: 82 times into full screen and out in one session, each time as fast as the first; menus and bubbles as before. `tools/areatest.c` (its
+pictures stay black under Wine).
+
+## Copied textures that lose parts (2026-12-30)
+
+The same driver keeps a texture that was filled by glCopyTexSubImage2D only on the card. When it moves it from there, or gives it back, a texture with rows of 1024 bytes and more
+loses parts in bricks of 64 texels: a third at 256 texels, two thirds at 512, everything at 1024. Rows of up to 512 bytes and textures that were handed over are safe.
+`tools/glback.c` and `glback2.c` show it every time. In Chromium the glow round a YouTube film in full screen had white and orange blocks: old contents of the card's memory.
+Copies of up to 65536 pixels into a texture wider than 128 are therefore read back and handed over (0.9 ms at 130x130, 3 ms at 256x256). Larger ones are still copied, they
+would take too long (14 ms at 512x512) and are mostly new in every picture; a large canvas can lose parts if the card is full.
+
+## Other corrections (2026-12-30)
+
+- A framebuffer that begins with a clear of the stencil alone, or with some colours masked, kept pieces of the window (`tools/clrtest.c`, `GFXEX_GL32=1`).
+- glReadPixels of a framebuffer that is not in the back buffer at that moment read the window.
+- Framebuffers larger than the window, and a second large one in the same picture, are drawn at a half or a quarter of their size instead of being left out.
+- Gradients with several stops are worked out at about 2000 places instead of at the corners.
+- When a window is destroyed while its DC is current, Windows may give the DC to another window; the layer then took the context back with that one and lost it.
+
 ## Covered windows: only the changed part is shown (2026-12-29)
 
 ATI's Windows 98 driver (Radeon 9000) puts the whole picture on the screen once for every rectangle of the window's visible part. `tools/glcover.c`,
