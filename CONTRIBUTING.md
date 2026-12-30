@@ -84,7 +84,14 @@ nobody needs to excuse either choice.
 
 **What it is good at here:** explaining this code, reading a log, writing a small test program, translating a shader by hand, comparing two runs.
 
-**What it cannot do:** see your screen or know what your driver really does. It will sound just as sure when it is guessing. You are its eyes, and the real card decides.
+**What it cannot do by itself:** see your screen or know what your driver really does. A chat window knows only what you tell it and which pictures you give it. And any LLM will sound just as sure when it is guessing, so the real card decides.
+
+**You can give it eyes and hands.** GfxEx was made with a small helper program on the old computer, reachable only in the home network. Through it the LLM, running on a modern computer beside it, copied files over, started programs, pressed keys, took
+screenshots and read logs by itself, for hundreds of tests. If you want to do more than a report, something like that is worth the effort; writing such a helper is a good first task for the LLM. Keep it off the internet, on a computer
+without anything private on it, and agree with the LLM on what it may do without asking.
+
+**You are still needed even then:** a screenshot needs a running Windows. When the computer hangs, shows a blue screen or stays black, only you can say what is on the screen and switch it off and on. A screenshot also does not always show what the
+monitor shows, and flicker, sound or "it feels slow" are yours to notice.
 
 ### How to start
 
@@ -111,7 +118,7 @@ that I can run on the real computer and that would prove or rule it out.
 - **Change one thing at a time,** and always run the unchanged version as well, on the same day and after a restart of Windows. Old drivers behave differently after hours of use.
 - **Ask how it knows.** "Is that from the log, from the code, or a guess?" is a good question.
 - **Give it raw results**: whole logs, numbers, photos, also from runs that failed.
-- **Look at the pictures yourself.** A test that compares two black screenshots says "no difference".
+- **Look at pictures yourself now and then.** A test that compares two black screenshots says "no difference".
 - **Be careful with success.** A freeze that comes after ten minutes is not fixed when five minutes went well.
 - **Have it write down** what was measured, on what hardware, and what is still open.
 
