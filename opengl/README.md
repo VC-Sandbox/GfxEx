@@ -1,4 +1,4 @@
-# GfxEx - OpenGL 2.0 layer
+# GfxEx - OpenGL layer
 
 An `opengl32.dll` stand-in that offers OpenGL 2.0 (GLSL shaders, framebuffer objects) on drivers that stop at
 OpenGL 1.3 with vendor shader extensions (first target: Mobility Radeon 9000, ATI_fragment_shader +
@@ -127,8 +127,16 @@ calls that: KernelEx-NG after build 222 sets the environment variable `KEXNG_GLS
 Checked with Chromium 159: 82 times into full screen and out in one session, each time as fast as the first; menus and bubbles as before. `tools/areatest.c` (its
 pictures stay black under Wine).
 
-**Not good yet: two windows.** Every window has an area of its own and the card (32 MB) cannot hold two: the second window is drawn by the processor, more than a
-second per picture, and a large canvas shows holes because two contexts use it (see below). One area for all windows is to come.
+There is one area, with one context, for all windows. Two do not fit on a card with 32 MB (the driver then draws the second one with the processor, a second for a clear), and
+two contexts are one of the ways copied textures lose parts (below). The window in front has the area; another one is drawn in the same back buffer, read back and shown with
+GDI, as menus are. That is slow for a film (5 to 7 pictures per second at 1077x896), but such a window is mostly still. When a window is destroyed, a hook on its thread
+puts the area into a hidden window first, so the driver never sees a drawing window go. Nobody waits for the area to move: SetParent waits for the threads of both windows, and
+those may wait for the one that draws (it stood still for up to 14 s). A window that comes to the front shows its first picture with GDI, the area follows, and every picture
+begins with a look at where it is. Two windows with a film and a 900x420 canvas: 4.9 MB of the card free, the film in front 24
+pictures per second.
+
+The driver takes new memory for the area when it comes into another window. If the card is full just then, it draws with the processor from there on; the layer notices it (a
+clear takes 450 ms instead of 1), gives its masks away and puts the area in once more. 96 windows opened and closed in four sessions with the final version: not needed.
 
 ## Copied textures that lose parts (2026-12-30)
 

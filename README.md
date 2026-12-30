@@ -5,12 +5,12 @@ Graphics layers for old graphics cards, on any Windows version from 98 on. They 
 drivers stop short of them, by translating to what the card really has. GfxEx was called GL-Ex until 2026-12-19,
 when the Direct3D 9 layer joined the OpenGL one.
 
-**Status: the Direct3D 9 layer works (Mypal 78 on a Mobility Radeon 9000, Windows 98 SE). The OpenGL layer is a design.**
+**Status: the Direct3D 9 layer works (Mypal 78) and the OpenGL layer works (Chromium 159), both on a Mobility Radeon 9000 with Windows 98 SE.**
 
 | Component | For | Status |
 |---|---|---|
 | [`d3d9/`](d3d9/) - Direct3D 9 layer | browsers: Mypal 78's Direct3D 9 compositor (video and page compositing on the GPU) | works; released |
-| [`opengl/`](opengl/) - OpenGL 2.0 layer | games (Minecraft 1.16.5 first), later browsers' OpenGL compositors | second |
+| [`opengl/`](opengl/) - OpenGL layer | Chromium browsers (OpenGL 3.2 as far as ANGLE uses it); framebuffer objects and GLSL for some games | Chromium works |
 
 ## Why
 
