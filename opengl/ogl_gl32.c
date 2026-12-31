@@ -25,7 +25,7 @@ typedef struct { char n[48]; BYTE cn, cc, kind, cnt; short at; } VAR;           
 #define STORE 640
 typedef struct { char n[48]; short root, np, par[8], ret; } UFN;
 typedef struct { NODE nd[NDMAX]; VAR v[VRMAX]; float st[STORE]; UFN fn[24]; int nfn, cur, nnd, nv, nst, root, bad; void *jc, *jd; int jn; } CODE;       /* jc, jd: ogl_jit.c */
-typedef struct { int ret, fwm, fwk; float fw[3][4][4]; int noclamp, discard, ntex; float tc[8][2]; BYTE seen[8]; float tv[8][4]; DWORD sig; } EVC;                             /* one run: what texture() returns, what it was asked */
+typedef struct { int ret, fwm, fwk; float fw[3][4][4]; int noclamp, discard, ntex; float tc[8][2]; BYTE seen[8]; float tv[8][4]; DWORD sig; int quad, qx, qy; } EVC;                             /* one run: what texture() returns, what it was asked */
 
 /* ------------------------------------------------------------------ GLSL reader */
 typedef struct { const char *p; CODE *c; char w[48]; int k; } LEX;                 /* k: 0 end, 1 word, 2 number, else the character(s) */
@@ -645,14 +645,16 @@ static DWORD hmix(DWORD h, const void *p, int n) { const BYTE *b = p; while (n--
 static BYTE cover(GPR *p, const float *base, const float *gx, const float *gy, int n, float X, float Y, float ref, EVC *e)
 {
     float v[40] = { 0 }, o[4]; int q, k;
-    if (p->cov & 4) for (k = 1; k < 4; k++) { float a = X + (k == 2), b = Y + (k == 3); for (q = 0; q < n; q++) v[q] = base[q] + gx[q] * a + gy[q] * b; e->fwm = k; fsrun(p, v, a, b, e, o); }
+    /* how fast a value changes from pixel to pixel (fwidth, dFdx, dFdy) is worked out once for four pixels, two by two, as graphics cards do it: 7 runs instead of 16 */
+    int qx = (int)floor_f(X * .5f), qy = (int)floor_f(Y * .5f), known = e->quad && e->qx == qx && e->qy == qy; e->quad = 1; e->qx = qx; e->qy = qy;
+    if (p->cov & 4 && !known) for (k = 1; k < 4; k++) { float a = 2 * qx + .5f + (k == 2), b = 2 * qy + .5f + (k == 3); for (q = 0; q < n; q++) v[q] = base[q] + gx[q] * a + gy[q] * b; e->fwm = k; fsrun(p, v, a, b, e, o); }
     for (q = 0; q < n; q++) v[q] = base[q] + gx[q] * X + gy[q] * Y;
     e->fwm = p->cov & 4 ? 4 : 0; fsrun(p, v, X, Y, e, o); e->fwm = 0; return (BYTE)(clamp01(o[3] / ref) * 255 + 0.5f);
 }
 static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva, float cx, float cy, const EVC *te)
 { KIND(C_MASK);
     DWORD tk = GetTickCount(); float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, o[4], ref; int i, k, t, n = 0, bx, by, bw, bh, slot = 0; DWORD h = 2166136261u; EVC e = *te; BYTE *m;
-    e.sig = 0;                                                /* thousands of places: not worth keeping */
+    e.quad = 0; e.sig = 0;                                    /* thousands of places: not worth keeping */
     for (i = f; i <= l; i++) { if (x_v[i].wx < x0) x0 = x_v[i].wx; if (x_v[i].wx > x1) x1 = x_v[i].wx; if (x_v[i].wy < y0) y0 = x_v[i].wy; if (x_v[i].wy > y1) y1 = x_v[i].wy; }
     if (x0 < x_vp[0]) x0 = x_vp[0]; if (y0 < x_vp[1]) y0 = x_vp[1]; if (x1 > x_vp[0] + x_vp[2]) x1 = x_vp[0] + x_vp[2]; if (y1 > x_vp[1] + x_vp[3]) y1 = x_vp[1] + x_vp[3];
     bx = (int)floor_f(x0); by = (int)floor_f(y0); bw = (int)-floor_f(-x1) - bx; bh = (int)-floor_f(-y1) - by; if (bw <= 0 || bh <= 0 || bw > 2048 || bh > 2048) return -1;
@@ -687,6 +689,7 @@ static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva,
             if (x >= in0 && x + w <= in1 && y >= jn0 && y + g <= jn1) { for (j2 = 0; j2 < g; j2++) if (all) FillMemory(m + (y + j2) * bw + x, w, 255); else for (i2 = 0; i2 < w; i2++) if (INTRI(bx + x + i2 + 0.5f, by + y + j2 + 0.5f)) m[(y + j2) * bw + x + i2] = 255; continue; }
             if (w > 2 && g > 2) { a = CV(x, y); if (a == CV(x + w - 1, y) && a == CV(x, y + g - 1) && a == CV(x + w - 1, y + g - 1) && a == CV(x + w / 2, y + g / 2)) {
                 for (j2 = 0; j2 < g; j2++) { if (all) FillMemory(m + (y + j2) * bw + x, w, a); else for (i2 = 0; i2 < w; i2++) if (INTRI(bx + x + i2 + 0.5f, by + y + j2 + 0.5f)) m[(y + j2) * bw + x + i2] = a; } continue; } }
+            if (p->cov & 4) { int u, v2, ox = (bx + x) & 1, oy = (by + y) & 1; for (v2 = -oy; v2 < g; v2 += 2) for (u = -ox; u < w; u += 2) for (j2 = v2 < 0 ? 0 : v2; j2 < v2 + 2 && j2 < g; j2++) for (i2 = u < 0 ? 0 : u; i2 < u + 2 && i2 < w; i2++) if (all || INTRI(bx + x + i2 + 0.5f, by + y + j2 + 0.5f)) m[(y + j2) * bw + x + i2] = CV(x + i2, y + j2); continue; }
             for (j2 = 0; j2 < g; j2++) for (i2 = 0; i2 < w; i2++) if (all || INTRI(bx + x + i2 + 0.5f, by + y + j2 + 0.5f)) m[(y + j2) * bw + x + i2] = CV(x + i2, y + j2);
         }
     }
