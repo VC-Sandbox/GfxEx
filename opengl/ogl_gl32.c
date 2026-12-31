@@ -25,7 +25,7 @@ typedef struct { char n[48]; BYTE cn, cc, kind, cnt; short at; } VAR;           
 #define STORE 640
 typedef struct { char n[48]; short root, np, par[8], ret; } UFN;
 typedef struct { NODE nd[NDMAX]; VAR v[VRMAX]; float st[STORE]; UFN fn[24]; int nfn, cur, nnd, nv, nst, root, bad; } CODE;
-typedef struct { int ret, fwm, fwk; float fw[3][4][4]; int noclamp, discard, ntex; float tc[8][2]; BYTE seen[8]; float tv[8][4]; } EVC;                             /* one run: what texture() returns, what it was asked */
+typedef struct { int ret, fwm, fwk; float fw[3][4][4]; int noclamp, discard, ntex; float tc[8][2]; BYTE seen[8]; float tv[8][4]; DWORD sig; } EVC;                             /* one run: what texture() returns, what it was asked */
 
 /* ------------------------------------------------------------------ GLSL reader */
 typedef struct { const char *p; CODE *c; char w[48]; int k; } LEX;                 /* k: 0 end, 1 word, 2 number, else the character(s) */
@@ -275,7 +275,7 @@ static void run(CODE *c, int i, EVC *e)
 #define GX_PR 256
 #define GX_FB 256
 typedef struct { BYTE used, frag, ok; char *src; CODE *c; } GSH;
-typedef struct { BYTE used, linked, cov, rrect, nsamp, warned, grad; short dith; CODE *v, *f; unsigned vs, fs; struct { char n[48]; int loc; } bind[16]; int nbind; short vin[16], fin[16], fout_v[16]; int nvin, nfin; short outv; short un[VRMAX * 2]; int nun; DWORD serial; short u_rad, u_rect, u_flip; } GPR;
+typedef struct { BYTE used, linked, cov, rrect, nsamp, warned, grad; short dith; CODE *v, *f; unsigned vs, fs; struct { char n[48]; int loc; } bind[16]; int nbind; short vin[16], fin[16], fout_v[16]; int nvin, nfin; short outv; short un[VRMAX * 2]; int nun; DWORD lid, serial, uks, uk[2]; short u_rad, u_rect, u_flip; } GPR;
 /* sh: a framebuffer's picture is kept at 1/2, 1/4, .. of its size (small(), below); pw, ph are what the driver has, PW, PH in the program's pixels */
 #define PW(t) ((int)x_tx[t].pw << x_tx[t].sh)
 #define PH(t) ((int)x_tx[t].ph << x_tx[t].sh)
@@ -504,7 +504,7 @@ static void WINAPI y_glLinkProgram(unsigned n)
         if ((z = find(q, "urange_"))) for (k = 0; k < p->f->nv; k++) if (p->f->v[k].kind == 4) { const char *y = find(p->f->v[k].n, "TextureSampler_0_"); if (y && !lstrcmpA(y + 17, z + 7)) p->dith = k; } }
     for (i = 0; i < p->f->nv; i++) if (p->f->v[i].kind == 1) { const char *q = p->f->v[i].n; if (find(q, "radiusPlusHalf")) p->u_rad = i; else if (find(q, "innerRect")) p->u_rect = i; else if (find(q, "skRTFlip")) p->u_flip = i; }
     p->rrect = p->cov == 3 && p->u_rad >= 0 && p->u_rect >= 0 && p->u_flip >= 0 && p->f->v[p->u_rad].cn == 2 && p->f->v[p->u_rect].cn == 4 && !uses(p->f, F_DIST) && !uses(p->f, F_SMOOTH);
-    p->linked = 1; p->serial = ++x_serial;
+    p->linked = 1; p->lid = p->serial = ++x_serial;
     if (x_stat > 0) logsrc(x_sh[p->fs].src ? x_sh[p->fs].src : "?");
     lprintf("gl32: program %u: %d attributes, %d varyings, %d samplers, coverage %d%s\r\n", n, p->nvin, p->nfin, p->nsamp, p->cov, p->rrect ? " (rounded rectangle)" : "");
 }
@@ -557,7 +557,32 @@ static struct { DWORD key, used; unsigned tex; WORD pw, ph; short bx, by, bw, bh
 static struct { unsigned prog; DWORD serial; float A[3][4], b[4]; } x_yuv;
 static float fabs_f(float x) { return x < 0 ? -x : x; }
 static float clamp01(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+/* What a shader has worked out is kept. A picture of a browser with a film in it has 50 to 65 figures, and all but one or two are the same as in the picture before, so
+ * nearly every run of a shader has been made already (2026-12-31: these runs were 28 % of the browser's processor time). The key is a 64-bit checksum of all that goes in: the program and its
+ * uniforms (p->uk, worked out again when one changes), the inputs, the test texels (e->sig, 0: not kept) and the pixel. GFXEX_MEMO=0: off, 2: every kept result is worked out again and compared. */
+#define MEMO 2048
+static struct { DWORD k[2]; float o[4], tc[8][2]; BYTE seen[8], ntex, discard; } x_mf[MEMO]; static struct { DWORD k[2]; float pos[4], va[40]; } x_mv[MEMO]; static int x_memo = -1, x_mhit, x_mmiss, x_mbad;
+static void h2(DWORD *h, const void *v, int n) { const DWORD *d = v; DWORD a = h[0], b = h[1]; while (n--) { DWORD x = *d++; a = (a ^ x) * 0x9E3779B1u; a ^= a >> 15; b = (b + x) * 0x85EBCA77u; b ^= b >> 13; } h[0] = a; h[1] = b; }
+static int memo_on(void) { if (x_memo < 0) { char b[4]; x_memo = GetEnvironmentVariableA("GFXEX_MEMO", b, 4) == 1 ? b[0] - '0' : 1; } return x_memo; }
+static void ukey(GPR *p, DWORD *h)
+{
+    int s, i; if (p->uks != p->serial) { DWORD q[2] = { 0x811C9DC5u, 0x01234567u }; h2(q, &p->lid, 1); for (s = 0; s < 2; s++) { CODE *c = s ? p->f : p->v; for (i = 0; i < c->nv; i++) if (c->v[i].kind == 1 || c->v[i].kind == 4) h2(q, c->st + c->v[i].at, c->v[i].cn * c->v[i].cnt); } p->uk[0] = q[0]; p->uk[1] = q[1]; p->uks = p->serial; }
+    h[0] = p->uk[0]; h[1] = p->uk[1];
+}
+static void fsrun_(GPR *p, const float *va, float fx, float fy, EVC *e, float *o);
 static void fsrun(GPR *p, const float *va, float fx, float fy, EVC *e, float *o)
+{
+    DWORD h[2]; int i, n = 0, same = 0; float x[4]; if (!e->sig || e->fwm || !memo_on()) { fsrun_(p, va, fx, fy, e, o); return; }
+    ukey(p, h); for (i = 0; i < p->nfin; i++) n += p->f->v[p->fin[i]].cn; if (n > 40) n = 40; h2(h, va, n);
+    x[0] = fx; x[1] = fy; h2(h, x, 2); h2(h, &e->sig, 1); i = e->noclamp; h2(h, &i, 1); i = (h[0] ^ h[1] >> 7) & (MEMO - 1);
+    if (x_mf[i].k[0] == h[0] && x_mf[i].k[1] == h[1]) { x_mhit++; same = 1;
+        if (x_memo != 2) { CopyMemory(o, x_mf[i].o, 16); CopyMemory(e->tc, x_mf[i].tc, sizeof e->tc); CopyMemory(e->seen, x_mf[i].seen, 8); e->ntex = x_mf[i].ntex; e->discard = x_mf[i].discard; e->fwk = e->ret = 0; return; } }
+    else x_mmiss++;
+    ZeroMemory(e->tc, sizeof e->tc); fsrun_(p, va, fx, fy, e, o);
+    if (same) { if (memcmp(x_mf[i].o, o, 16) || memcmp(x_mf[i].tc, e->tc, sizeof e->tc) || memcmp(x_mf[i].seen, e->seen, 8) || x_mf[i].ntex != e->ntex || x_mf[i].discard != e->discard) { x_mbad++; XW("gl32: kept result of program %u differs\r\n", x_prog); } return; }
+    x_mf[i].k[0] = h[0]; x_mf[i].k[1] = h[1]; CopyMemory(x_mf[i].o, o, 16); CopyMemory(x_mf[i].tc, e->tc, sizeof e->tc); CopyMemory(x_mf[i].seen, e->seen, 8); x_mf[i].ntex = e->ntex; x_mf[i].discard = e->discard;
+}
+static void fsrun_(GPR *p, const float *va, float fx, float fy, EVC *e, float *o)
 {
     int i, k, m = 0; CODE *c = p->f; float *q = c->st + c->v[0].at;
     for (i = 0; i < p->nfin; i++) { VAR *v = &c->v[p->fin[i]]; for (k = 0; k < v->cn && m < 40; k++) c->st[v->at + k] = va[m++]; }
@@ -567,13 +592,21 @@ static void fsrun(GPR *p, const float *va, float fx, float fy, EVC *e, float *o)
     run(c, c->root, e); for (k = 0; k < 4; k++) o[k] = e->discard ? 0 : c->st[c->v[p->outv].at + k];
 }
 static int x_du = -1;                                       /* the unit of the noise Skia adds to gradients: always its middle, which adds nothing */
-static void texels(EVC *e, float r, float g, float b, float a) { int u; for (u = 0; u < 8; u++) { e->tv[u][0] = r; e->tv[u][1] = g; e->tv[u][2] = b; e->tv[u][3] = a; } if (x_du >= 0) for (u = 0; u < 4; u++) e->tv[x_du][u] = .5f; }
+static void texels(EVC *e, float r, float g, float b, float a) { int u; { DWORD h[2] = { 77, 99 }; float q[5]; q[0] = r; q[1] = g; q[2] = b; q[3] = a; q[4] = (float)x_du; h2(h, q, 5); e->sig = h[0] | 1; } for (u = 0; u < 8; u++) { e->tv[u][0] = r; e->tv[u][1] = g; e->tv[u][2] = b; e->tv[u][3] = a; } if (x_du >= 0) for (u = 0; u < 4; u++) e->tv[x_du][u] = .5f; }
 static void vsrun(GPR *p, int ix, GVX *g)
 {
-    int i, k, m = 0; CODE *c = p->v; EVC e; float a[4]; const float *q;
-    for (i = 0; i < p->nvin; i++) { VAR *v = &c->v[p->vin[i]]; fetch(y_glGetAttribLocation(x_prog, v->n) & 15, ix, a); for (k = 0; k < v->cn && k < 4; k++) c->st[v->at + k] = a[k]; }
-    ZeroMemory(&e, sizeof e); run(c, c->root, &e); q = c->st + c->v[0].at; for (k = 0; k < 4; k++) g->pos[k] = q[k];
-    for (i = 0; i < p->nfin; i++) { int n = p->f->v[p->fin[i]].cn, w = p->fout_v[i]; for (k = 0; k < n && m < 40; k++) g->va[m++] = w >= 0 ? c->st[c->v[w].at + k] : 0; }
+    int i, j, k, m = 0, nva = 0; CODE *c = p->v; EVC e; float a[4]; const float *q;
+    DWORD h[2]; int hit = 0, on = memo_on(); if (on) ukey(p, h);
+    for (i = 0; i < p->nvin; i++) { VAR *v = &c->v[p->vin[i]]; fetch(y_glGetAttribLocation(x_prog, v->n) & 15, ix, a); if (on) h2(h, a, 4); for (k = 0; k < v->cn && k < 4; k++) c->st[v->at + k] = a[k]; }
+    j = on ? (h[0] ^ h[1] >> 7) & (MEMO - 1) : 0; if (on) { hit = x_mv[j].k[0] == h[0] && x_mv[j].k[1] == h[1]; if (hit) x_mhit++; else x_mmiss++; }
+    for (i = 0; i < p->nfin; i++) nva += p->f->v[p->fin[i]].cn; if (nva > 40) nva = 40;
+    if (hit && on != 2) { CopyMemory(g->pos, x_mv[j].pos, 16); CopyMemory(g->va, x_mv[j].va, 4 * nva); }
+    else {
+        ZeroMemory(&e, sizeof e); run(c, c->root, &e); q = c->st + c->v[0].at; for (k = 0; k < 4; k++) g->pos[k] = q[k];
+        for (i = 0; i < p->nfin; i++) { int n = p->f->v[p->fin[i]].cn, w = p->fout_v[i]; for (k = 0; k < n && m < 40; k++) g->va[m++] = w >= 0 ? c->st[c->v[w].at + k] : 0; }
+        if (hit) { if (memcmp(x_mv[j].pos, g->pos, 16) || memcmp(x_mv[j].va, g->va, 4 * nva)) { x_mbad++; XW("gl32: kept corner of program %u differs\r\n", x_prog); } }
+        else if (on) { x_mv[j].k[0] = h[0]; x_mv[j].k[1] = h[1]; CopyMemory(x_mv[j].pos, g->pos, 16); CopyMemory(x_mv[j].va, g->va, 4 * nva); }
+    }
     { float w = g->pos[3] != 0 ? g->pos[3] : 1; g->wx = (g->pos[0] / w * 0.5f + 0.5f) * x_vp[2] + x_vp[0]; g->wy = (g->pos[1] / w * 0.5f + 0.5f) * x_vp[3] + x_vp[1]; }
 }
 static void once(void)
@@ -608,6 +641,7 @@ static BYTE cover(GPR *p, const float *base, const float *gx, const float *gy, i
 static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva, float cx, float cy, const EVC *te)
 {
     DWORD tk = GetTickCount(); float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, o[4], ref; int i, k, t, n = 0, bx, by, bw, bh, slot = 0; DWORD h = 2166136261u; EVC e = *te; BYTE *m;
+    e.sig = 0;                                                /* thousands of places: not worth keeping */
     for (i = f; i <= l; i++) { if (x_v[i].wx < x0) x0 = x_v[i].wx; if (x_v[i].wx > x1) x1 = x_v[i].wx; if (x_v[i].wy < y0) y0 = x_v[i].wy; if (x_v[i].wy > y1) y1 = x_v[i].wy; }
     if (x0 < x_vp[0]) x0 = x_vp[0]; if (y0 < x_vp[1]) y0 = x_vp[1]; if (x1 > x_vp[0] + x_vp[2]) x1 = x_vp[0] + x_vp[2]; if (y1 > x_vp[1] + x_vp[3]) y1 = x_vp[1] + x_vp[3];
     bx = (int)floor_f(x0); by = (int)floor_f(y0); bw = (int)-floor_f(-x1) - bx; bh = (int)-floor_f(-y1) - by; if (bw <= 0 || bh <= 0 || bw > 2048 || bh > 2048) return -1;
@@ -624,7 +658,7 @@ static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva,
     if (ref < 0.004f) return -1;
     if (!(m = VirtualAlloc(NULL, bw * bh, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE))) return -1;
     for (t = 0; t + 2 < nt; t += 3) {
-        const GVX *A = &x_v[tri[t]], *B = &x_v[tri[t + 1]], *C = &x_v[tri[t + 2]]; float gx[40], gy[40], base[40], det, E[3][3], a0, a1, b0, b1; int X0, Y0, X1, Y1, x, y;
+        const GVX *A = &x_v[tri[t]], *B = &x_v[tri[t + 1]], *C = &x_v[tri[t + 2]]; float gx[40], gy[40], base[40], det, E[3][3], a0, a1, b0, b1; int X0, Y0, X1, Y1, x, y, in0, in1, jn0, jn1;
         det = (B->wx - A->wx) * (C->wy - A->wy) - (C->wx - A->wx) * (B->wy - A->wy); if (fabs_f(det) < 1e-4f) continue;
         for (k = 0; k < n; k++) { float b = B->va[k] - A->va[k], c = C->va[k] - A->va[k]; gx[k] = (b * (C->wy - A->wy) - c * (B->wy - A->wy)) / det; gy[k] = (c * (B->wx - A->wx) - b * (C->wx - A->wx)) / det; base[k] = A->va[k] - gx[k] * A->wx - gy[k] * A->wy; }
         for (k = 0; k < 3; k++) { const GVX *P = k == 0 ? A : k == 1 ? B : C, *Q = k == 0 ? B : k == 1 ? C : A; float s = det > 0 ? 1 : -1; E[k][0] = -(Q->wy - P->wy) * s; E[k][1] = (Q->wx - P->wx) * s; E[k][2] = -(E[k][0] * P->wx + E[k][1] * P->wy); }
@@ -632,11 +666,14 @@ static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva,
 #define CV(X, Y) cover(p, base, gx, gy, n, bx + (X) + 0.5f, by + (Y) + 0.5f, ref, &e)
         a0 = A->wx < B->wx ? A->wx : B->wx; if (C->wx < a0) a0 = C->wx; a1 = A->wx > B->wx ? A->wx : B->wx; if (C->wx > a1) a1 = C->wx; b0 = A->wy < B->wy ? A->wy : B->wy; if (C->wy < b0) b0 = C->wy; b1 = A->wy > B->wy ? A->wy : B->wy; if (C->wy > b1) b1 = C->wy;
         X0 = (int)floor_f(a0) - bx; Y0 = (int)floor_f(b0) - by; X1 = (int)-floor_f(-a1) - bx; Y1 = (int)-floor_f(-b1) - by; if (X0 < 0) X0 = 0; if (Y0 < 0) Y0 = 0; if (X1 > bw) X1 = bw; if (Y1 > bh) Y1 = bh;
+        /* a rounded rectangle has no hole and no dent: a block whose four corners are let through wholly is so altogether (the middle and the sides are asked as well: an inverted one, whose inside is left out, must not be filled). The inside goes in one piece (a film's window: 10000 runs of the shader fewer) */
+        in0 = in1 = jn0 = jn1 = 0; if (p->rrect && X1 - X0 > 32 && Y1 - Y0 > 32) { int q; for (q = 1; q < 128 && 2 * q < X1 - X0 && 2 * q < Y1 - Y0; q += q < 8 ? 1 : 4) if (CV(X0 + q, Y0 + q) == 255 && CV(X1 - 1 - q, Y0 + q) == 255 && CV(X0 + q, Y1 - 1 - q) == 255 && CV(X1 - 1 - q, Y1 - 1 - q) == 255 && CV((X0 + X1) / 2, (Y0 + Y1) / 2) == 255 && CV((X0 + X1) / 2, Y0 + q) == 255 && CV((X0 + X1) / 2, Y1 - 1 - q) == 255 && CV(X0 + q, (Y0 + Y1) / 2) == 255 && CV(X1 - 1 - q, (Y0 + Y1) / 2) == 255) { in0 = X0 + q; in1 = X1 - q; jn0 = Y0 + q; jn1 = Y1 - q; break; } }
         for (y = Y0; y < Y1; y += 16) for (x = X0; x < X1; x += 16) {
             int w = X1 - x < 16 ? X1 - x : 16, g = Y1 - y < 16 ? Y1 - y : 16, i2, j2, all = 1; float l0 = bx + x + 0.5f, l1 = bx + x + w - 0.5f, t0 = by + y + 0.5f, t1 = by + y + g - 0.5f; BYTE a;
             for (k = 0; k < 3; k++) {                       /* the block against each edge: outside, or wholly inside? */
                 float hi = E[k][0] * (E[k][0] > 0 ? l1 : l0) + E[k][1] * (E[k][1] > 0 ? t1 : t0) + E[k][2], lo = E[k][0] * (E[k][0] > 0 ? l0 : l1) + E[k][1] * (E[k][1] > 0 ? t0 : t1) + E[k][2]; if (hi < -1e-2f) { all = -1; break; } if (lo < -1e-2f) all = 0; }
             if (all < 0) continue;
+            if (x >= in0 && x + w <= in1 && y >= jn0 && y + g <= jn1) { for (j2 = 0; j2 < g; j2++) if (all) FillMemory(m + (y + j2) * bw + x, w, 255); else for (i2 = 0; i2 < w; i2++) if (INTRI(bx + x + i2 + 0.5f, by + y + j2 + 0.5f)) m[(y + j2) * bw + x + i2] = 255; continue; }
             if (w > 2 && g > 2) { a = CV(x, y); if (a == CV(x + w - 1, y) && a == CV(x, y + g - 1) && a == CV(x + w - 1, y + g - 1) && a == CV(x + w / 2, y + g / 2)) {
                 for (j2 = 0; j2 < g; j2++) { if (all) FillMemory(m + (y + j2) * bw + x, w, a); else for (i2 = 0; i2 < w; i2++) if (INTRI(bx + x + i2 + 0.5f, by + y + j2 + 0.5f)) m[(y + j2) * bw + x + i2] = a; } continue; } }
             for (j2 = 0; j2 < g; j2++) for (i2 = 0; i2 < w; i2++) if (all || INTRI(bx + x + i2 + 0.5f, by + y + j2 + 0.5f)) m[(y + j2) * bw + x + i2] = CV(x + i2, y + j2);
@@ -658,6 +695,7 @@ static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva,
 static int paint(GPR *p, const WORD *tri, int nt, int f, int l, const EVC *te)
 {
     DWORD tk = GetTickCount(); float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, st = 1, o[4], v[40] = { 0 }; int i, j, k, t, n = 0, bx, by, W, H, slot = 0; DWORD h = 0x9E3779B9u; EVC e = *te; BYTE *m, *d;
+    e.sig = 0;
     for (i = f; i <= l; i++) { if (x_v[i].wx < x0) x0 = x_v[i].wx; if (x_v[i].wx > x1) x1 = x_v[i].wx; if (x_v[i].wy < y0) y0 = x_v[i].wy; if (x_v[i].wy > y1) y1 = x_v[i].wy; }
     if (x0 < x_vp[0]) x0 = x_vp[0]; if (y0 < x_vp[1]) y0 = x_vp[1]; if (x1 > x_vp[0] + x_vp[2]) x1 = x_vp[0] + x_vp[2]; if (y1 > x_vp[1] + x_vp[3]) y1 = x_vp[1] + x_vp[3];
     bx = (int)floor_f(x0); by = (int)floor_f(y0); if (x1 - x0 < .5f || y1 - y0 < .5f) return -1;
@@ -758,7 +796,7 @@ static void draw(int nv, int ni)                            /* x_v[0..nv-1] stil
         if (video) {
             if (x_yuv.prog != x_prog || x_yuv.serial != p->serial) {
                 texels(&e, .5f, .5f, .5f, 1); fsrun(p, p->cov ? cva : x_v[lo].va, p->cov ? cx : 0, p->cov ? cy : 0, &e, x_yuv.b);
-                for (k = 0; k < 3; k++) { texels(&e, .5f, .5f, .5f, 1); e.tv[un[k]][0] = .6f; fsrun(p, p->cov ? cva : x_v[lo].va, p->cov ? cx : 0, p->cov ? cy : 0, &e, o); for (i = 0; i < 4; i++) x_yuv.A[k][i] = (o[i] - x_yuv.b[i]) * 10; }
+                for (k = 0; k < 3; k++) { texels(&e, .5f, .5f, .5f, 1); e.tv[un[k]][0] = .6f; e.sig = 0; fsrun(p, p->cov ? cva : x_v[lo].va, p->cov ? cx : 0, p->cov ? cy : 0, &e, o); for (i = 0; i < 4; i++) x_yuv.A[k][i] = (o[i] - x_yuv.b[i]) * 10; }
                 x_yuv.prog = x_prog; x_yuv.serial = p->serial;
                 { static LONG nl; if (InterlockedIncrement(&nl) <= 3) for (k = 0; k < 3; k++) lprintf("gl32: video matrix %d: %d %d %d /1000 (grey %d)\r\n", k, (int)(x_yuv.A[k][0] * 1000), (int)(x_yuv.A[k][1] * 1000), (int)(x_yuv.A[k][2] * 1000), (int)(x_yuv.b[k] * 1000)); }
             }
@@ -1090,7 +1128,7 @@ static void stat_pic(void)
     LARGE_INTEGER n, fq; int i = stat_i(), k; DWORD d; double g; if (i < 0) return; QueryPerformanceCounter(&n); QueryPerformanceFrequency(&fq);
     if (x_ws[i].open) { x_ws[i].pic++; x_ws[i].ms += (n.QuadPart - x_ws[i].t0.QuadPart) * 1000.0 / fq.QuadPart; x_ws[i].open = 0; if (x_ws[i].last.QuadPart && (g = (n.QuadPart - x_ws[i].last.QuadPart) * 1000.0 / fq.QuadPart) > x_ws[i].gapmax) x_ws[i].gapmax = g; x_ws[i].last = n; }
     d = GetTickCount() - x_stt; if (d < 2000) return; x_stt = GetTickCount();
-    for (k = 0; k < 8; k++) if (x_ws[k].w && (x_ws[k].pic || x_ws[k].mc)) { lprintf("stat %lu ms: window %08lx pictures %d draws %d switches %d, %d us each, longest gap %d ms\r\n", d, (DWORD)(ULONG_PTR)x_ws[k].w, x_ws[k].pic, x_ws[k].drw, x_ws[k].mc, x_ws[k].pic ? (int)(x_ws[k].ms * 1000 / x_ws[k].pic) : 0, (int)x_ws[k].gapmax); x_ws[k].pic = x_ws[k].drw = x_ws[k].mc = 0; x_ws[k].ms = x_ws[k].gapmax = 0; }
+    for (k = 0; k < 8; k++) if (x_ws[k].w && (x_ws[k].pic || x_ws[k].mc)) { lprintf("stat %lu ms: window %08lx pictures %d draws %d switches %d, %d us each, longest gap %d ms, kept results used %d of %d, wrong %d\r\n", d, (DWORD)(ULONG_PTR)x_ws[k].w, x_ws[k].pic, x_ws[k].drw, x_ws[k].mc, x_ws[k].pic ? (int)(x_ws[k].ms * 1000 / x_ws[k].pic) : 0, (int)x_ws[k].gapmax, x_mhit, x_mhit + x_mmiss, x_mbad); x_mhit = x_mmiss = 0; x_ws[k].pic = x_ws[k].drw = x_ws[k].mc = 0; x_ws[k].ms = x_ws[k].gapmax = 0; }
 }
 /* GFXEX_STAT=1: what the textures of the program and this layer's own take on the card */
 static void stat_mem(void)
