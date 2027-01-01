@@ -106,7 +106,19 @@ void *ogl_resolve(int i)
     InterlockedExchange((LONG *)&ogl_slot[i], (LONG)(ULONG_PTR)f);
     return f;
 }
+#ifdef GFXEX_TRC
+/* GFXEX_TRACE=1 (test build): every call of the driver, by its number, into the shared memory GFXTRC that HBD.EXE saves when the chip hangs */
+typedef struct { DWORD op, a, b, c, d, t; } TRC; static struct { volatile LONG pos; DWORD x[7]; TRC e[8192]; } *g_trc; static int g_trs = -1;
+static void tr5(DWORD op, DWORD a, DWORD b, DWORD c, DWORD d)
+{
+    TRC *e; if (g_trs < 0) { char v[4]; HANDLE h; g_trs = 0; if (GetEnvironmentVariableA("GFXEX_TRACE", v, 4) == 1 && v[0] == '1' && (h = OpenFileMappingA(FILE_MAP_WRITE, FALSE, "GFXTRC")) != NULL) { g_trc = MapViewOfFile(h, FILE_MAP_WRITE, 0, 0, 0); g_trs = g_trc != NULL; } }
+    if (g_trs <= 0) return; e = &g_trc->e[(DWORD)InterlockedExchangeAdd((LONG *)&g_trc->pos, 1) & 8191]; e->op = op; e->a = a; e->b = b; e->c = c; e->d = d; e->t = GetTickCount();
+}
+#define REAL(type, i) (tr5(i, 0, 0, 0, 0), (type)(ogl_slot[i] ? ogl_slot[i] : ogl_resolve(i)))
+#else
+#define tr5(op, a, b, c, d) ((void)0)
 #define REAL(type, i) ((type)(ogl_slot[i] ? ogl_slot[i] : ogl_resolve(i)))
+#endif
 
 /* ------------------------------------------------------------------ wrapped calls (logging only) */
 static void log_pfd(const char *who, int fmt, const PIXELFORMATDESCRIPTOR *d)
