@@ -385,6 +385,9 @@ static void keepcopy(unsigned t, int x, int y, int sx, int sy, int w, int h)
     for (k = w * h < 16384 ? 2 : 1; k > 0; k--) { REAL(X_TI2, OGL_glReadPixels)(sx, sy, w, h, 0x1908, 0x1401, m); if (k > 1) REAL(void (WINAPI *)(void), OGL_glFinish)(); }      /* a small one may be the result of the read before */
     ps(0x0CF5, 4); ps(0x0CF2, 0); ps(0x0CF3, 0); ps(0x0CF4, 0); REAL(X_TS, OGL_glTexSubImage2D)(0x0DE1, 0, x, y, w, h, 0x1908, 0x1401, m); ps(0x0CF5, x_upack[0]); ps(0x0CF2, x_upack[1]); ps(0x0CF3, x_upack[2]); ps(0x0CF4, x_upack[3]);
 }
+/* ATI's Windows 98 driver takes and gives back card and AGP memory while the chip may still be reading from it; the chip then hung now and then, waiting for a texture for ever
+ * (2026-12-31, suspected, not proven). So it has to finish first. GFXEX_CALM=0: not. */
+static void calm(int bytes) { static int on = -1; if (on < 0) { char b[4]; on = win9x() && !(GetEnvironmentVariableA("GFXEX_CALM", b, 4) == 1 && b[0] == '0'); } if (on && bytes >= 65536) REAL(void (WINAPI *)(void), OGL_glFinish)(); }
 static void WINAPI y_glTexImage2D(GLenum tg, int lv, int in, int w, int h, int b, GLenum f, GLenum ty, const void *p)
 {
     if (!lv) tnew(x_bound[x_act], 0, 0, w, h, f, ty, p);
@@ -396,7 +399,7 @@ static void WINAPI y_glTexImage2D(GLenum tg, int lv, int in, int w, int h, int b
     if (ty != 0x1401 && ty != 0x8367 && ty != 0x8035 && ty != 0x8363 && ty != 0x8033 && ty != 0x8034) { XW("gl32: texture type %04x (format %04x, internal %04x)\r\n", ty, f, in); if (p) return; ty = 0x1401; }
     if (f == 0x84F9 || f == 0x1902) { x_tx[t].w = w; x_tx[t].h = h; return; }       /* depth textures: only announced */
     x_tx[t].w = w; x_tx[t].h = h; x_tx[t].pw = wpot(w); x_tx[t].ph = wpot(h); x_tx[t].kind = k; x_tx[t].vf = 0; x_tx[t].sh = 0; x_tx[t].fresh = !p;
-    unit(0); rbind(0, t); ti(0x0DE1, 0, i2, x_tx[t].pw, x_tx[t].ph, 0, tfmt(k, f), ty, x_tx[t].pw == w && x_tx[t].ph == h ? p : NULL);
+    calm(x_tx[t].pw * x_tx[t].ph * 4); unit(0); rbind(0, t); ti(0x0DE1, 0, i2, x_tx[t].pw, x_tx[t].ph, 0, tfmt(k, f), ty, x_tx[t].pw == w && x_tx[t].ph == h ? p : NULL);
     if (p && !(x_tx[t].pw == w && x_tx[t].ph == h)) sub(t, 0, 0, w, h, f, ty, p);
     (void)b;
 }
@@ -406,7 +409,7 @@ static int small(unsigned t, int k)
 {
     if (t >= GX_TEX || !x_tx[t].w || x_tx[t].sh == k) return 0;
     x_tx[t].sh = (BYTE)k; x_tx[t].pw = wpot(SW(t)); x_tx[t].ph = wpot(SH(t)); x_tx[t].vf = 0; x_ts[t] = ++x_tsn;
-    unit(0); rbind(0, t); REAL(X_TI, OGL_glTexImage2D)(0x0DE1, 0, 0x8058, x_tx[t].pw, x_tx[t].ph, 0, 0x1908, 0x1401, NULL); return 1;
+    calm(x_tx[t].pw * x_tx[t].ph * 4); unit(0); rbind(0, t); REAL(X_TI, OGL_glTexImage2D)(0x0DE1, 0, 0x8058, x_tx[t].pw, x_tx[t].ph, 0, 0x1908, 0x1401, NULL); return 1;
 }
 static void WINAPI y_glTexSubImage2D(GLenum tg, int lv, int x, int y, int w, int h, GLenum f, GLenum ty, const void *p) { unsigned t = x_bound[x_act]; if (tg != 0x0DE1 || !t || t >= GX_TEX || lv || !w || !h) return; small(t, 0); x_tx[t].fresh = 0; tnew(t, x, y, w, h, f, ty, p); unit(0); rbind(0, t); sub(t, x, y, w, h, f, ty, p); }
 /* the program reads from the framebuffer it has on: its picture must be in the back buffer, not only in its texture (scraps of the page came out of it:
@@ -420,7 +423,7 @@ static void WINAPI y_glActiveTexture(GLenum u) { x_act = (u - 0x84C0) & 15; }
 static void WINAPI y_glGenTextures(int n, unsigned *o) { typedef void (WINAPI *T)(int, unsigned *); REAL(T, OGL_glGenTextures)(n, o); }
 static void fb_end(void); static int fb_target(unsigned t) { return x_cur_fb && x_fbdrawn == 1 && x_fb[x_cur_fb].tex == t; }
 static void WINAPI y_glDeleteTextures(int n, const unsigned *o)
-{
+{ calm(1 << 20);
     typedef void (WINAPI *T)(int, const unsigned *); int i, k; if (!o) return;
     for (i = 0; i < n; i++) if (o[i] && fb_target(o[i])) fb_end();
     for (i = 0; i < n; i++) { if (o[i] < GX_TEX) x_tx[o[i]].w = 0; for (k = 0; k < 4; k++) if (x_real[k] == o[i]) x_real[k] = 0; for (k = 0; k < 16; k++) if (x_bound[k] == o[i]) x_bound[k] = 0; }
@@ -564,7 +567,7 @@ static void fetch(int i, int ix, float *o)
 #define GVMAX 1536
 typedef struct { float pos[4], col[4], tc[4][2], wx, wy, va[40]; } GVX;
 static GVX x_v[GVMAX]; static WORD x_ix[GVMAX * 3]; static int x_init_done;
-static struct { DWORD key, used; unsigned tex; WORD pw, ph; short bx, by, bw, bh; float step; } x_mk[32]; static DWORD x_tick;
+static struct { DWORD key, used; unsigned tex; WORD pw, ph; short bx, by, bw, bh; float step; WORD tw, th; BYTE tk; } x_mk[32]; static DWORD x_tick;
 static struct { unsigned prog; DWORD serial; float A[3][4], b[4]; } x_yuv;
 static float fabs_f(float x) { return x < 0 ? -x : x; }
 static float clamp01(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -642,6 +645,9 @@ static void yuvshader(int m)
 }
 static DWORD hmix(DWORD h, const void *p, int n) { const BYTE *b = p; while (n--) h = (h ^ *b++) * 16777619u; return h; }
 /* the mask of vertices f..l (one connected figure): what part of each pixel the fragment shader lets through. Areas whose corners and centre agree are filled. */
+/* a place for a new mask: among the older half the one whose texture has the right size already. A loading circle needs a new mask in every picture; making its texture anew each
+ * time keeps ATI's driver giving and taking card memory (and the chip hung now and then just while it drew such a figure, 2026-12-31) */
+static int mkslot(int old, int w, int h, int kind) { int i, b = -1; for (i = 0; i < 32; i++) if (x_mk[i].tex && x_mk[i].tk == kind && x_mk[i].tw == w && x_mk[i].th == h && x_tick - x_mk[i].used > 12 && (b < 0 || x_mk[i].used < x_mk[b].used)) b = i; return b >= 0 ? b : old; }
 static BYTE cover(GPR *p, const float *base, const float *gx, const float *gy, int n, float X, float Y, float ref, EVC *e)
 {
     float v[40] = { 0 }, o[4]; int q, k;
@@ -665,6 +671,7 @@ static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva,
     if (!p->nsamp) for (i = f; i <= l; i++) h = hmix(h, x_v[i].va, 4 * n);
     h = hmix(h, &p, 4); h = hmix(h, x_vp, 16);
     for (i = 0; i < 32; i++) { if (x_mk[i].tex && x_mk[i].key == h) { x_mk[i].used = ++x_tick; return i; } if (x_mk[i].used < x_mk[slot].used) slot = i; }
+    slot = mkslot(slot, wpot(bw), wpot(bh), 1);
     /* full strength: at the figure's centre, or the greatest of its corners (coverage given by the corners) */
     fsrun(p, cva, cx, cy, &e, o); ref = o[3];
     if (p->cov & 4) for (i = f; i <= l; i++) { fsrun(p, x_v[i].va, x_v[i].wx, x_v[i].wy, &e, o); if (o[3] > ref) ref = o[3]; }
@@ -698,7 +705,7 @@ static int mask(GPR *p, const WORD *tri, int nt, int f, int l, const float *cva,
         if (!x_mk[slot].tex) REAL(TG, OGL_glGenTextures)(1, &x_mk[slot].tex);
         rbind(0, x_mk[slot].tex); unit(0); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2801, 0x2600); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2800, 0x2600);
         ps(0x0CF5, 1); ps(0x0CF2, 0); ps(0x0CF3, 0); ps(0x0CF4, 0);
-        REAL(X_TI, OGL_glTexImage2D)(0x0DE1, 0, 0x804B, x_mk[slot].pw, x_mk[slot].ph, 0, 0x1909, 0x1401, NULL); REAL(X_TS, OGL_glTexSubImage2D)(0x0DE1, 0, 0, 0, bw, bh, 0x1909, 0x1401, m);
+        if (x_mk[slot].tw != x_mk[slot].pw || x_mk[slot].th != x_mk[slot].ph || x_mk[slot].tk != 1) { REAL(X_TI, OGL_glTexImage2D)(0x0DE1, 0, 0x804B, x_mk[slot].pw, x_mk[slot].ph, 0, 0x1909, 0x1401, NULL); x_mk[slot].tw = x_mk[slot].pw; x_mk[slot].th = x_mk[slot].ph; x_mk[slot].tk = 1; } REAL(X_TS, OGL_glTexSubImage2D)(0x0DE1, 0, 0, 0, bw, bh, 0x1909, 0x1401, m);
         ps(0x0CF5, x_upack[0]); ps(0x0CF2, x_upack[1]); ps(0x0CF3, x_upack[2]); ps(0x0CF4, x_upack[3]); }
     VirtualFree(m, 0, MEM_RELEASE); x_mk[slot].key = h; x_mk[slot].used = ++x_tick; x_mk[slot].bx = bx; x_mk[slot].by = by; x_mk[slot].bw = bw; x_mk[slot].bh = bh; x_mk[slot].step = 1;
     { static LONG nl; if (InterlockedIncrement(&nl) <= 40) lprintf("gl32: mask %dx%d at %d,%d for program %u\r\n", bw, bh, bx, by, x_prog); }
@@ -737,7 +744,7 @@ static int paint(GPR *p, const WORD *tri, int nt, int f, int l, const EVC *te)
         if (!x_mk[slot].tex) REAL(TG, OGL_glGenTextures)(1, &x_mk[slot].tex);
         rbind(0, x_mk[slot].tex); unit(0); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2801, 0x2601); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2800, 0x2601); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2802, 0x812F); REAL(T_TPI, OGL_glTexParameteri)(0x0DE1, 0x2803, 0x812F);
         ps(0x0CF5, 4); ps(0x0CF2, 0); ps(0x0CF3, 0); ps(0x0CF4, 0);
-        REAL(X_TI, OGL_glTexImage2D)(0x0DE1, 0, 0x8058, x_mk[slot].pw, x_mk[slot].ph, 0, 0x1908, 0x1401, NULL); REAL(X_TS, OGL_glTexSubImage2D)(0x0DE1, 0, 0, 0, W + 1, H + 1, 0x1908, 0x1401, m);
+        if (x_mk[slot].tw != x_mk[slot].pw || x_mk[slot].th != x_mk[slot].ph || x_mk[slot].tk != 2) { REAL(X_TI, OGL_glTexImage2D)(0x0DE1, 0, 0x8058, x_mk[slot].pw, x_mk[slot].ph, 0, 0x1908, 0x1401, NULL); x_mk[slot].tw = x_mk[slot].pw; x_mk[slot].th = x_mk[slot].ph; x_mk[slot].tk = 2; } REAL(X_TS, OGL_glTexSubImage2D)(0x0DE1, 0, 0, 0, W + 1, H + 1, 0x1908, 0x1401, m);
         ps(0x0CF5, x_upack[0]); ps(0x0CF2, x_upack[1]); ps(0x0CF3, x_upack[2]); ps(0x0CF4, x_upack[3]); }
     HeapFree(GetProcessHeap(), 0, m); x_mk[slot].key = h; x_mk[slot].used = ++x_tick; x_mk[slot].bx = bx; x_mk[slot].by = by; x_mk[slot].bw = W; x_mk[slot].bh = H; x_mk[slot].step = st;
     { static LONG nl; if (InterlockedIncrement(&nl) <= 20) lprintf("gl32: gradient %dx%d at %d,%d, %dx%d places, for program %u\r\n", (int)(x1 - bx), (int)(y1 - by), bx, by, W, H, x_prog); }
@@ -750,6 +757,7 @@ static struct { int w, h, W, H, dX, dY, R[4], known, tries; } x_lrn[8]; static i
 static int learnt(int w, int h, int W, int H, int add) { int i; for (i = 0; i < 8; i++) if (x_lrn[i].w == w && x_lrn[i].h == h && x_lrn[i].W == W && x_lrn[i].H == H) return i; if (!add) return -1; i = x_nlrn++ & 7; ZeroMemory(&x_lrn[i], sizeof x_lrn[0]); x_lrn[i].w = w; x_lrn[i].h = h; x_lrn[i].W = W; x_lrn[i].H = H; return i; }
 static int flipped(void) { return x_dir && x_cur_fb == x_dir; }
 static void fb_begin(int clear); static void winsize(int *w, int *h);
+static DWORD x_filmt;                                       /* when a film was drawn last */
 static DWORD x_fbh[2];                                      /* checksum of all that has been drawn into this small framebuffer */
 static void dmg_op(DWORD h1, DWORD h2, float a, float b, float c, float d); static DWORD dmg_state(DWORD h); static void dmg_all(void); static int dmg_on(void);
 static void emit(int f, int l, const WORD *ix, int n, int ntex, int msk, int video)      /* vertices f..l; textures on units 0.., the mask after them */
@@ -776,7 +784,7 @@ static void draw(int nv, int ni)                            /* x_v[0..nv-1] stil
     ZeroMemory(&e, sizeof e);
     x_du = p->dith >= 0 ? (int)p->f->st[p->f->v[p->dith].at] & 7 : -1;
     for (i = 0; i < p->nsmp; i++) un[ntex++] = (int)p->f->st[p->f->v[p->smp[i]].at] & 7;
-    if (ntex >= 3 && x_usefs) video = 1; else if (ntex > 1) { if (!p->warned) { p->warned = 1; XW("gl32: program %u with %d textures: only the first is drawn\r\n", x_prog, p->nsamp); logsrc(x_sh[p->fs].src ? x_sh[p->fs].src : "(shader deleted)"); } ntex = 1; }
+    if (ntex >= 3 && x_usefs) video = 1, x_filmt = GetTickCount(); else if (ntex > 1) { if (!p->warned) { p->warned = 1; XW("gl32: program %u with %d textures: only the first is drawn\r\n", x_prog, p->nsamp); logsrc(x_sh[p->fs].src ? x_sh[p->fs].src : "(shader deleted)"); } ntex = 1; }
     for (k = 0; k < ntex; k++) { unsigned t = x_bound[un[k]]; if (!t || t >= GX_TEX || !x_tx[t].w) { XW("gl32: program %u: no texture on unit %d\r\n", x_prog, un[k]); return; } }
     for (k = 0; k < ntex; k++) if (x_tx[x_bound[un[k]]].fresh) { static LONG n; if (InterlockedIncrement(&n) <= 20) lprintf("gl32: program %u draws from texture %u (%dx%d) with nothing in it\r\n", x_prog, x_bound[un[k]], x_tx[x_bound[un[k]]].w, x_tx[x_bound[un[k]]].h); }
     if (x_fbdrawn == 2) return;
@@ -1179,8 +1187,21 @@ void WINAPI GfxExShowing(HDC dc)
     if (g_gl32 <= 0) return; x_host = 1; step('s', (DWORD)(ULONG_PTR)WindowFromDC(dc), (DWORD)(ULONG_PTR)dc);
     if (x_rcn >= 0 && x_fbdrawn == 1) fb_end();
 }
+/* While a page loads, the browser draws its little loading animations as often as it can: 25 to 35 pictures a second, and with all that belongs to one (this layer, the browser's own
+ * threads) they took 60 to 75 % of a 1.6 GHz processor; the page itself got 12 to 19 % (2026-12-31). So pictures without a film come x_pace ms apart at least, unless somebody is using the
+ * mouse or the keyboard. Waiting here holds the browser's drawing back; nothing is left out. GFXEX_PACE=ms (0: off). */
+static DWORD x_usedt; static int x_pace = -1;
+static void pace(void)
+{
+    static DWORD last; static POINT c0; POINT c; DWORD t = GetTickCount(); int k;
+    if (x_pace < 0) { char b[8]; x_pace = 70; if (GetEnvironmentVariableA("GFXEX_PACE", b, 8) - 1 < 6) for (x_pace = 0, k = 0; b[k] >= '0' && b[k] <= '9'; k++) x_pace = x_pace * 10 + b[k] - '0'; if (x_pace > 500) x_pace = 500; }
+    if (GetCursorPos(&c) && (c.x != c0.x || c.y != c0.y)) { c0 = c; x_usedt = t; }
+    for (k = 1; k < 255 && t - x_usedt > 300; k++) if (GetAsyncKeyState(k) & 0x8000) x_usedt = t;
+    if (x_pace && t - x_filmt > 400 && t - x_usedt > 1500 && t - last < (DWORD)x_pace) Sleep(x_pace - (t - last));
+    last = GetTickCount();
+}
 BOOL WINAPI GfxExShow(HDC dc)
-{ KIND(C_SHOW);
+{ KIND(C_SHOW); pace();
     if (g_gl32 > 0 && !x_lw && x_rcn >= 0 && x_rc[x_rcn].c && WindowFromDC(dc) == x_rc[x_rcn].w) { typedef BOOL (WINAPI *T_SW)(HDC); REAL(T_SW, OGL_wglSwapBuffers)(x_rc[x_rcn].cdc); return TRUE; }
     static BYTE *m; static int mn; BITMAPINFO b; int W, H, k; RECT q; if (g_gl32 <= 0 || !x_lw || dc != x_ldc) return FALSE;
     if (!GetClientRect(x_lw, &q) || q.right <= 0 || q.bottom <= 0) return TRUE;

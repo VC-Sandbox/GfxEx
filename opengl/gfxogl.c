@@ -505,6 +505,7 @@ void WINAPI GfxExEnding(void)
         if (!d) return;
         if (mine) REAL(T_MC, OGL_wglMakeCurrent)(NULL, NULL);
         if (!hold(me, d, 0)) { lprintf("ending: a thread did not leave the driver in %lu ms, nothing released\r\n", GetTickCount() - t0); return; }
+        Sleep(100);                                          /* the chip may still be drawing what it was given: its memory must not go before it is done (2026-12-31: chip hung at the end of a browser) */
         i = (int)WAIT_TIMEOUT;
         if ((g_told = CreateEventA(NULL, TRUE, FALSE, NULL)) && (w = CreateThread(NULL, 0, tell_driver, d, 0, &id))) i = (int)WaitForSingleObject(g_told, 1000);
         if (i != WAIT_OBJECT_0) {
