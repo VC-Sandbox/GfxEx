@@ -926,7 +926,7 @@ static void vs(void)                                        /* viewport and scis
  * the visible part has changed, when no step differs (somebody wants to see it again), and once a second. */
 #define DMG_N 600
 typedef struct { DWORD h1, h2; short a, b, c, d; } DOP;
-static struct { HWND w; DOP *op[2]; int n[2], cur, all, had, hinted, cpu, c[4]; HRGN rg; DWORD full; } x_dg[8]; static int x_dgi = -1, x_dgon = -1; static DWORD x_dgms = 1000;       /* GFXEX_HINT: 0 = always everything, else after how many ms everything is shown (tests) */ static void (WINAPI *r_hint)(int, int, int, int);
+static struct { HWND w; DOP *op[2]; int n[2], cur, all, had, hinted; HRGN rg; DWORD full; } x_dg[8]; static int x_dgi = -1, x_dgon = -1; static DWORD x_dgms = 1000;       /* GFXEX_HINT: 0 = always everything, else after how many ms everything is shown (tests) */ static void (WINAPI *r_hint)(int, int, int, int);
 static HWND dcwin(HDC dc); static int dmg_on(void) { if (x_dgon < 0) { char b[8]; int k; DWORD v = 0; if (GetEnvironmentVariableA("GFXEX_HINT", b, 8) - 1 < 7) { for (k = 0; b[k] >= '0' && b[k] <= '9'; k++) v = v * 10 + b[k] - '0'; x_dgms = v; } x_dgon = x_dgms != 0 && win9x() && (r_hint = rp("glAddSwapHintRectWIN")) != NULL; lprintf("gl32: only the changed part is shown while a window is covered: %s\r\n", x_dgon ? "yes" : "no"); } return x_dgon; }
 static int dmg_win(void)
 {
@@ -947,8 +947,6 @@ static void dmg_op(DWORD h1, DWORD h2, float a, float b, float c, float d)
     o = &x_dg[i].op[x_dg[i].cur][x_dg[i].n[x_dg[i].cur]++]; o->h1 = h1; o->h2 = h2; o->a = (short)a - 1; o->b = (short)b - 1; o->c = (short)c + 2; o->d = (short)d + 2;
 }
 static void dmg_clear(GLenum m) { DWORD h = hmix(0x9E3779B9, &m, 4); h = hmix(h, x_st.cc, sizeof x_st.cc); if (dmg_on()) dmg_op(h, dmg_state(0x5A5A5A5A), 0, 0, 8000, 8000); }
-static int has_area(void);
-static int showcpu(void) { static int m = -1; if (m < 0) { char b[4]; m = !(GetEnvironmentVariableA("GFXEX_SHOWCPU", b, 4) == 1 && b[0] == '0'); } return m; }
 /* the picture is complete, the program swaps next */
 static void dmg_done(void)
 {
@@ -957,7 +955,7 @@ static void dmg_done(void)
     g = CreateRectRgn(0, 0, 0, 0); k = rr ? rr(REAL(T_DC, OGL_wglGetCurrentDC)(), g, 4) : 0; z = k > 0 ? GetRegionData(g, 0, NULL) : 0; z = z > sizeof(RGNDATAHEADER) ? (z - sizeof(RGNDATAHEADER)) / sizeof(RECT) : 0;
     full = x_dg[i].all || !x_dg[i].had || k <= 0 || !EqualRgn(g, x_dg[i].rg) || now - x_dg[i].full > x_dgms; CombineRgn(x_dg[i].rg, g, NULL, RGN_COPY); DeleteObject(g);
     a = x_dg[i].op[x_dg[i].cur]; n = x_dg[i].n[x_dg[i].cur]; b = x_dg[i].op[!x_dg[i].cur]; o = x_dg[i].n[!x_dg[i].cur];
-    winsize(&W, &H); x_dg[i].cpu = 0;
+    winsize(&W, &H);
     if (z > 1 && !full) {
         while (p < n && p < o && a[p].h1 == b[p].h1 && a[p].h2 == b[p].h2) p++;
         while (q < n - p && q < o - p && a[n - 1 - q].h1 == b[o - 1 - q].h1 && a[n - 1 - q].h2 == b[o - 1 - q].h2) q++;
@@ -967,12 +965,7 @@ static void dmg_done(void)
         if (c[0] < 0) c[0] = 0; if (c[1] < 0) c[1] = 0; if (c[2] > W) c[2] = W; if (c[3] > H) c[3] = H;
         if (c[2] <= c[0] || c[3] <= c[1]) full = 1;
     }
-    if (z > 1 && full) c[0] = c[1] = 0, c[2] = W, c[3] = H;
-    /* The driver takes 3.4 ms for 1080x800 and each rectangle, hint or not when the window has a drawing area of its own (a bubble with round corners: 33 rectangles, 112 ms for
-     * every picture of a small animation, 2027-01-01; YouTube did not come up). Reading the changed part and giving it to GDI, which knows what is covered, takes 15 times as
-     * long as the driver needs for the same part once. GFXEX_SHOWCPU=0: not. */
-    if (z > 1 && has_area() && showcpu() && (double)(c[2] - c[0]) * (c[3] - c[1]) * 15 < (double)z * W * H) { x_dg[i].cpu = 1; CopyMemory(x_dg[i].c, c, sizeof c); if (full) x_dg[i].full = now; }
-    else if (z > 1 && !full) { r_hint(c[0], c[1], c[2] - c[0], c[3] - c[1]); x_dg[i].hinted = 1; { static LONG nl; if (InterlockedIncrement(&nl) <= 12) lprintf("gl32: window %08lx, %lu visible rectangles: shown %d,%d %dx%d of %dx%d\r\n", (DWORD)(ULONG_PTR)x_dg[i].w, z, c[0], c[1], c[2] - c[0], c[3] - c[1], W, H); } }
+    if (z > 1 && !full) { r_hint(c[0], c[1], c[2] - c[0], c[3] - c[1]); x_dg[i].hinted = 1; { static LONG nl; if (InterlockedIncrement(&nl) <= 12) lprintf("gl32: window %08lx, %lu visible rectangles: shown %d,%d %dx%d of %dx%d\r\n", (DWORD)(ULONG_PTR)x_dg[i].w, z, c[0], c[1], c[2] - c[0], c[3] - c[1], W, H); } }
     else { if (x_dg[i].hinted) r_hint(0, 0, W, H); x_dg[i].hinted = 0; x_dg[i].full = now; }     /* a hint of a picture that was not swapped would still count */
     x_dg[i].cur = !x_dg[i].cur; x_dg[i].n[x_dg[i].cur] = 0; x_dg[i].all = 0; x_dg[i].had = 1;
 }
@@ -1229,19 +1222,9 @@ static void pace(void)
     if (x_pace && t - x_filmt > 400 && t - x_usedt > 1500 && t - last < (DWORD)x_pace) Sleep(x_pace - (t - last));
     last = GetTickCount();
 }
-static int has_area(void) { return x_rcn >= 0 && x_rc[x_rcn].w && x_rc[x_rcn].c; }
-/* this part of the back buffer onto the screen through GDI */
-static int bygdi(HDC dc, const int *c)
-{
-    static BYTE *m; static int mn; static LONG n; BITMAPINFO b; int k, W, H, x = c[0], y = c[1], w = c[2] - x, h = c[3] - y; DWORD t0 = GetTickCount(); if (w <= 0 || h <= 0) return 1;
-    if (w * h * 4 > mn) { if (m) VirtualFree(m, 0, MEM_RELEASE); mn = w * h * 4; m = VirtualAlloc(NULL, mn, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); if (!m) { mn = 0; return 0; } }
-    winsize(&W, &H); for (k = w * h < 16384 ? 2 : 1; k > 0; k--) { REAL(X_TI2, OGL_glReadPixels)(x, y, w, h, 0x80E1, 0x1401, m); if (k > 1) REAL(void (WINAPI *)(void), OGL_glFinish)(); }      /* a small one may be the result of the read before */
-    ZeroMemory(&b, sizeof b); b.bmiHeader.biSize = sizeof b.bmiHeader; b.bmiHeader.biWidth = w; b.bmiHeader.biHeight = h; b.bmiHeader.biPlanes = 1; b.bmiHeader.biBitCount = 32;
-    SetDIBitsToDevice(dc, x, H - y - h, w, h, 0, 0, 0, h, m, &b, DIB_RGB_COLORS); GdiFlush(); if (InterlockedIncrement(&n) <= 12) lprintf("gl32: covered window: %d,%d %dx%d through GDI, %lu ms\r\n", x, y, w, h, GetTickCount() - t0); return 1;
-}
 BOOL WINAPI GfxExShow(HDC dc)
 { KIND(C_SHOW); tr5(0x10006, 0, 0, 0, 0); pace();
-    if (g_gl32 > 0 && !x_lw && x_rcn >= 0 && x_rc[x_rcn].c && WindowFromDC(dc) == x_rc[x_rcn].w) { typedef BOOL (WINAPI *T_SW)(HDC); if (x_dgi >= 0 && x_dg[x_dgi].cpu && bygdi(x_rc[x_rcn].cdc, x_dg[x_dgi].c)) { x_dg[x_dgi].cpu = 0; return TRUE; } REAL(T_SW, OGL_wglSwapBuffers)(x_rc[x_rcn].cdc); return TRUE; }
+    if (g_gl32 > 0 && !x_lw && x_rcn >= 0 && x_rc[x_rcn].c && WindowFromDC(dc) == x_rc[x_rcn].w) { typedef BOOL (WINAPI *T_SW)(HDC); REAL(T_SW, OGL_wglSwapBuffers)(x_rc[x_rcn].cdc); return TRUE; }
     static BYTE *m; static int mn; BITMAPINFO b; int W, H, k; RECT q; if (g_gl32 <= 0 || !x_lw || dc != x_ldc) return FALSE;
     if (!GetClientRect(x_lw, &q) || q.right <= 0 || q.bottom <= 0) return TRUE;
     W = q.right; H = q.bottom; if (W * H * 4 > mn) { if (m) VirtualFree(m, 0, MEM_RELEASE); mn = W * H * 4; m = VirtualAlloc(NULL, mn, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); if (!m) { mn = 0; return TRUE; } }
