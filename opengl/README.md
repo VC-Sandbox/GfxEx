@@ -159,6 +159,17 @@ small framebuffers drawn again with the same steps do not count as changed. `GFX
 `GFXEX_STAT=1` logs pictures, draw calls and the steps that differ. Measured in Chromium with a 360p film: menu open 12.9 -> 23.7 pictures per second,
 bubble open (32 rectangles) 13.1 -> 20.7, nothing over it 23.9 as before.
 
+## The chip stops while a picture is copied (2027-01-02)
+
+Chromium on a heavy page hung the whole PC about one time in three: the chip's command read pointer stood still, RBBM_STATUS said busy. A monitor program saved the chip's command queue 13 times at that
+moment. Each time the chip was drawing the back buffer into a buffer in main memory whose row length was exactly the width of the picture to be copied: the driver's own detour for `glCopyTexSubImage2D`.
+It was not the texture's own memory, not a full card (that was the first guess), not AGP, and not the sound. `glAreTexturesResident` always says yes and is no help.
+
+`cardcopy()` now waits for the chip before and after each copy. Reading the picture back and handing it over works as well, but takes 14 ms instead of 3 for 672x416 (`tools/glrdfmt.c`; other pixel
+formats than 8888 take 200 ms). Small programs (`glfill.c`, `glstress.c`) did not bring the hang about, only the real browser did.
+
+Measuring on ATI's driver: check first that the card's memory is free. After a few hard ends of the browser 19 of 25 MB were lost, and every picture took 110 ms until Windows was restarted.
+
 ## OpenGL 2.0 for cocos2d-x 2.x games (2026-12-22, `ogl_glsl.c`)
 
 These games (Geometry Dash for one) draw everything with eight tiny GLSL programs: position x matrix, a colour, one texture.

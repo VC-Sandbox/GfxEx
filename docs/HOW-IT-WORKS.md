@@ -186,6 +186,10 @@ text and drawn as texture x colour.
 
 Masks and gradients are kept (32 of them) under a checksum of the shader, its constants and the figure. Drawing the same button again costs nothing.
 
+**Kept results.** In a browser nearly every picture consists of the same steps as the one before. So the results of a shader for a figure are kept and used again as long as nothing that goes into them has changed (`GFXEX_MEMO`).
+What has to be calculated runs as machine code for the floating-point unit, made from the shader when it is first used (`ogl_jit.c`, `GFXEX_JIT`). Together this took the time for shaders in a scrolling page from about 4 ms to
+0.2 ms a picture. Both have a mode that checks every result against the plain way.
+
 ### 5.4 Textures
 
 The driver takes only power-of-two sizes. Each texture gets the next larger size, the coordinates are scaled, and the last row and column are repeated once so that smoothing at the edge has something right to read.
@@ -200,6 +204,10 @@ is put aside in a texture before and put back after, if the window's own picture
 - **The whole page:** some effects (a blur behind something) make Chromium draw the complete page into a framebuffer first. Copying 1400x1050 pixels to and fro would take too long. The layer notes where that
   texture ends up in the window; from the next picture on it draws the framebuffer straight to that place, upside down as it will be shown, and leaves out the drawing of the texture.
 - **Kept pictures:** a small one is read back and handed to the driver as an ordinary texture, because the driver loses parts of copied ones ([section 8](#8-errors-of-atis-windows-98-driver)).
+
+**The hang, and the way round it.** ATI's Windows 98 driver does not copy a picture from the back buffer straight into a texture: the chip first draws it into a buffer in main memory, a new one each time. In all 13 hangs that were
+recorded, the chip had stopped for good in that step, and Windows with it. Waiting for the chip before and after each copy (`cardcopy()`, `GFXEX_FBCOPY=2`) ended it: 9 hangs in about 25 page loads before, none in the 14 loads of the comparison
+(8 this way, 6 with pictures read back instead) and none in any test since. Why the chip stops is not proven; a likely reason is that the driver gives the buffer back too early. A framebuffer that has been drawn with exactly the same steps as the last time is not copied again at all.
 
 ### 5.6 A film in the window: one picture
 
@@ -255,6 +263,8 @@ Driver 1.3.4067 for the Radeon 9000. Each has a test program that shows it **wit
 | Draws everything with the processor while a texture with a LOD limit is in use (0.1 pictures per second in Minecraft 1.12) | `glmaxlvl.c` | the limit becomes `GL_TEXTURE_MAX_LEVEL` |
 | Reading back a small area may return the result of the read before | `glread.c` | small areas are read twice |
 | After a change of size by another process, `SwapBuffers` fails and the old height stays | `rszt.c` | the context is let go and taken back |
+| **Hangs for ever while it copies a large picture out of the back buffer** (`glCopyTexSubImage2D`), about one time in three while a heavy web page loads | seen in 13 recorded hangs; `glrdfmt.c` measures the ways | the chip has to be ready before and after every such copy (5.5) |
+| Keeps the graphics memory of a program that was ended from outside, until Windows restarts. When little is left, it draws with the processor: about 110 ms for every picture | `glkill.c` | see `opengl/README.md`; if a program ended that way and everything is slow since, restart Windows |
 | Waits for itself when a thread starts while another one draws | - | the driver gets no notices of new threads |
 
 ## 9 Limits
@@ -280,6 +290,12 @@ Environment variables, meant for tests:
 | `GFXEX_AREA` = 0 / 1 | the drawing area: never / also without a host that announces itself |
 | `GFXEX_KEEP=1` | every framebuffer is read back and handed over |
 | `GFXEX_HINT` = n | everything is shown after n ms (1000); 0: always |
+| `GFXEX_FBCOPY` = 0 / 1 / 2 | copies out of the back buffer: as they are / read back and handed over instead / the chip is ready before and after (default on Windows 98) |
+| `GFXEX_SAME=0` | framebuffers that have not changed are copied again all the same |
+| `GFXEX_MEMO` = 0 / 2 | results of shaders are not kept / kept and compared with a new calculation |
+| `GFXEX_JIT` = 0 / 2 | shaders are not turned into machine code / every result is compared with the slow way |
+| `GFXEX_PACE` = ms | shortest time between two pictures while no film runs and nobody uses the mouse or keyboard (70); 0: off |
+| `GFXEX_CALM=0` | the chip does not have to finish before memory on the card is given back |
 | `GFXEX_STAT=1` | pictures, draw calls and times, in the log |
 
 Logs: `GFXEX_OGL.LOG` and `GFXEX_D3D9.LOG`, beside the DLL, or in the folder for temporary files if that is not writable. They contain the path of the program, the driver's name and version, sizes and times, and the text
@@ -311,6 +327,7 @@ The test programs of section 8 need the real card and driver. All of them are re
 | `d3d9/gfxsetup.c` | `GFXSETUP.EXE` |
 | `opengl/gfxogl.c` | the OpenGL layer: forwarding, log, loading, the end of a process; includes the three parts below |
 | `opengl/ogl_fbo.c`, `ogl_glsl.c`, `ogl_gl32.c` | framebuffer objects; OpenGL 2.0 for cocos2d-x; OpenGL 3.2 for ANGLE |
+| `opengl/ogl_jit.c` | shaders as machine code for the processor |
 | `opengl/gfxrun.c` | `GFXRUN.EXE` |
 | `opengl/gen_oglfwd.py`, `opengl32_exports.txt` | make the jump thunks |
 | `tools/`, `d3d9/tools/` | measuring and test programs |

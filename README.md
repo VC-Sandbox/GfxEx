@@ -32,7 +32,7 @@ adds what one program after another needs.
 
 | Part | A program can ask for | The card's driver has | Works with, so far | Download |
 |---|---|---|---|---|
-| [OpenGL layer](opengl/) | OpenGL 3.2 (the part browsers use) | OpenGL 1.3 | Chromium 159: pages, menus, video | [opengl-0.1.0](https://github.com/VC-Sandbox/GfxEx/releases/tag/opengl-0.1.0) |
+| [OpenGL layer](opengl/) | OpenGL 3.2 (the part browsers use) | OpenGL 1.3 | Chromium 159: pages, menus, video | [opengl-0.1.1](https://github.com/VC-Sandbox/GfxEx/releases/tag/opengl-0.1.1) |
 | [Direct3D 9 layer](d3d9/) | Direct3D 9 with shader model 2.0 | shader model 1.4 | Mypal 78: pages, video | [d3d9-0.2.0](https://github.com/VC-Sandbox/GfxEx/releases/tag/d3d9-0.2.0) |
 
 The OpenGL layer also translates single functions for programs that mostly use classic OpenGL, such as games: framebuffer objects, `glGenerateMipmap`, textures of any size, small GLSL shaders, and texture
@@ -49,7 +49,7 @@ GfxEx is a proof of concept for learning, written with an AI. Save your work bef
 You need Windows 98 SE or ME with [KernelEx-NG](https://github.com/VC-Sandbox/KernelEx-NG) build 224 or later, an ATI card with `GL_ATI_fragment_shader` and its Windows 98 driver, and a Chromium browser that runs on
 your processor (current versions need SSE3).
 
-1. Unzip `GfxEx-opengl-0.1.0.zip` into a folder of its own.
+1. Unzip `GfxEx-opengl-0.1.1.zip` into a folder of its own.
 2. Run `GFXRUN.EXE` and pick `chrome.exe`. It makes a shortcut with "(GfxEx)" in its name.
 3. Close the browser completely and start it with that shortcut.
 

@@ -23,6 +23,8 @@ Run the others from an MS-DOS prompt. `out.txt` is the file for the result; full
 | `GLMANYW.EXE` **(!)** | how many windows can the driver handle? | `out.txt` |
 | `GLKILL.EXE` **(!)** | does video memory come back when a program is ended hard? | `out.txt` |
 | `GLRESIZE.EXE` **(!)** | does the driver hang when a window changes size while pictures are copied? | `out.txt 16` |
+| `GLRDFMT.EXE` | how long does a picture take from the window into a texture, in each way? | `out.txt` |
+| `GLFILL.EXE` **(!)** | more textures than the card can hold: does the driver keep up? | `out.txt 35 60` |
 | `GLSTRESS.EXE` **(!)** | long load, like a 3D game | `600 out.txt` |
 | `NPOTTEST.EXE`, `NPOT2TEST.EXE`, `NPOTPAIR.EXE`, `NPOTMAT.EXE` | Direct3D 9: textures whose sizes are no power of two (pixel shader 1.4) | `out.txt` |
 
